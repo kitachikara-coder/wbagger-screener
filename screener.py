@@ -20,6 +20,7 @@ J-Quants v2 列名(実測): bars/daily(C,O,H,L,UL,LL,Vo,Va,MktCap,AdjO,AdjH,AdjL
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -698,6 +699,91 @@ def past_sh_episodes(dates: List[str], highs: List[Optional[float]],
 
 
 # ----------------------------------------------------------------------
+# 画面の表示だけに使う値（白カード型・2026-12-02）。latest.json には出さない
+# ----------------------------------------------------------------------
+SPARK_BEFORE = 5      # 一覧のミニチャートの始点 = S高日の何本前から
+LIQ_OKU_DEFAULT = 1.0  # トグル「代金1億円以上」の決め打ち（「数値で絞る」に入れた値が優先）
+# DATA[*].chart の1本ぶんの並び（build_series の出力キー。凍結関数の出力をこの順で配列に詰める）
+CHART_KEYS = ["d", "o", "h", "l", "c", "ma5", "ma25", "ma75",
+              "macd", "sig", "hist", "rci9", "rci26"]
+_TABOO_EQ = re.compile(r"^自己資本比率(-?[\d.]+)%")
+_TABOO_CF = re.compile(r"^営業CF(\d+)期連続マイナス$")
+
+
+def _last_index(dates: List[str], day: Optional[str]) -> Optional[int]:
+    """dates の中で day が最後に出てくる添字（dip_metrics と同じ規則）。無ければ None。"""
+    if not day or not dates or day not in dates:
+        return None
+    return len(dates) - 1 - dates[::-1].index(day)
+
+
+def since_bars(dates: List[str], sh_date: Optional[str]) -> Optional[int]:
+    """S高日のバーから当日（日足の最後のバー）までの本数。当日S高は 0。
+
+    S高日は **日付（YYYY-MM-DD）で引く**（試作は MM/DD のラベル一致だった）。
+    数えるのは日足の本数＝実際に取引があった日なので、祝日・休場日は数に入らない
+    （`bdays_between` は土日だけを除くので祝日をまたぐと多めに出るが、こちらはずれない）。
+    S高日が日足に無ければ None（画面は「—」）。
+    """
+    i = _last_index(dates, sh_date)
+    return None if i is None else len(dates) - 1 - i
+
+
+def spark_points(dates: List[str], closes: List[Optional[float]], sh_date: Optional[str],
+                 before: int = SPARK_BEFORE):
+    """一覧のミニチャート: S高日の before 本前〜当日の調整後終値と、その中の S高日の位置。
+
+    S高日が日足に無い・点が2本未満・欠損を含むなら (None, None)（画面は「—」）。
+    """
+    i = _last_index(dates, sh_date)
+    if i is None:
+        return None, None
+    start = max(0, i - before)
+    pts = closes[start:]
+    if len(pts) < 2 or any(c is None for c in pts):
+        return None, None
+    return [round(c, 1) for c in pts], i - start
+
+
+def chart_sh_index(n_bars: int, sh_idx: Optional[int], npoints: int = CHART_POINTS) -> Optional[int]:
+    """日足チャート（build_series が直近 npoints 本に切る）の中での S高日の位置。窓の外なら None。"""
+    if sh_idx is None or n_bars <= 0:
+        return None
+    k = sh_idx - max(0, n_bars - npoints)
+    return k if 0 <= k < min(n_bars, npoints) else None
+
+
+def display_name(name: Any) -> str:
+    """画面に出す銘柄名。NFKC で全角の英数・記号を半角に寄せる（表示だけ。latest.json の name は変えない）。"""
+    return unicodedata.normalize("NFKC", str(name or ""))
+
+
+def taboo_badges(reason: Any) -> List[List[str]]:
+    """タブーの理由（" / " 区切り）を一覧用の短い表示 [短い表示, 全文] に縮める。
+
+    - 「自己資本比率20.0%≤30.0%」→「自己資本 20.0%」
+    - 「営業CF3期連続マイナス」→「営業CF 3期赤字」
+    - 形の分からない理由は全文のまま（縮めて意味を変えない）
+    理由の文そのもの（taboo_reason）は変えない。全文は title とカードに出す。
+    """
+    out = []
+    for part in str(reason or "").split(" / "):
+        part = part.strip()
+        if not part:
+            continue
+        m, c = _TABOO_EQ.match(part), _TABOO_CF.match(part)
+        short = (f"自己資本 {m.group(1)}%" if m else
+                 f"営業CF {c.group(1)}期赤字" if c else part)
+        out.append([short, part])
+    return out
+
+
+def pack_chart(points: Any) -> List[List[Any]]:
+    """build_series の出力（dict の並び）を CHART_KEYS の順の配列に詰める（HTML の肥大を抑える）。"""
+    return [[p.get(k) for k in CHART_KEYS] for p in (points or [])]
+
+
+# ----------------------------------------------------------------------
 # P3: 判断ログ（買う / 見送り を自分で記録し、5営業日後の実績と突き合わせる）
 # ----------------------------------------------------------------------
 DECISIONS_REL = os.path.join("data", "decisions.json")
@@ -1126,6 +1212,11 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
                   "macd": rec["macd_cross"], "stop_loss": rec["stop_loss"]},
         "taboo": rec["taboo_reason"], "taboo_hit": rec["taboo_hit"],
     }
+    # 画面の表示だけに使う値（一覧の「S高からの日数」・ミニチャート・チャートの S高日の位置）。
+    # latest.json には出さない（render が落とす）
+    sp, si = spark_points(dates, closes, item.get("sh_date"))
+    rec["_view"] = {"since": since_bars(dates, item.get("sh_date")), "sp": sp, "si": si,
+                    "shd": chart_sh_index(len(closes), sh_idx) if rec["chart"] else None}
     rec["_series"] = (dates, closes)     # 判断ログの突合で使い回す（追加API 0）。latest.json には出さない
     return rec
 
@@ -1138,200 +1229,757 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
 # ----------------------------------------------------------------------
 # 出力
 # ----------------------------------------------------------------------
-# 層Aのテーブル描画（並べ替え・フィルタ）。チャートJS(凍結)とは別スクリプトに分けている。
-# f-string ではないので波括弧のエスケープ不要。ROWS/TARGET/NA/MATERIAL_UNSET は上の<script>で定義。
-_TABLE_JS = r"""<script>
-const COLS = [
-  {k:'c',    t:'コード',        num:false},
-  {k:'n',    t:'銘柄',          num:false},
-  {k:'mk',   t:'市場',          num:false},
-  {k:'sh',   t:'ストップ高日',  num:false},
-  {k:'sk',   t:'S高種別',      num:false},
-  {k:'dp',   t:'高値から(日)',  num:true},
-  {k:'dd',   t:'高値から(%)',   num:true},
-  {k:'dry',  t:'枯れ比 当日',   num:true},
-  {k:'dry5', t:'枯れ比 5日平均',num:true},
-  {k:'to',   t:'代金20日(億)',  num:true},
-  {k:'p',    t:'株価',          num:true},
-  {k:'ch',   t:'前日比',        num:true},
-  {k:'cap',  t:'時価総額(億)',  num:true},
-  {k:'ed',   t:'決算まで(営業日)', num:true},
-  {k:'mcl',  t:'材料分類',      num:false},
-  {k:'tb',   t:'タブー',        num:false}
-];
-// 既定の並びは Python 側（render の sorted）で確定済みで、ROWS はその順で出力されている。
-// ヘッダをクリックするまで JS では並べ替えない（既定順の正しさをテストで固定できるようにするため）。
-let sortKey = 'sh', sortDir = -1, userSorted = false;
+# ----------------------------------------------------------------------
+# 画面（白カード型・2026-12-02）。仕様の正は design/mock_template_20261130.html（本人承認）。
+# どれも f-string ではないので波括弧のエスケープは不要。
+#   _PAGE_HEAD … CSS とページの骨組み。@@名前@@ を render() が置き換える（置き換えるのは自前の値だけ）
+#   _CHART_JS  … チャート（素の SVG）。2026-12-02 に Chart.js（CDN）から置き換えた（凍結を本人承認で解除）
+#   _TABLE_JS  … 一覧・絞り込み・銘柄カード（右から出るパネル）・判断ログ
+# DATA/ROWS/TARGET などの定数は render() が <script> の先頭に書く（`const DATA = …;\nconst ROWS = …;\nconst TARGET`
+# の並びはテストが区切りに使っているので変えない）。<script> 要素は 定数・チャート・表 の3つだけ。
+# ----------------------------------------------------------------------
+_PAGE_HEAD = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ストップ高後の押し目 (wbagger-screener)</title>
+<style>
+:root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--ink3:#9a9ebb;--note:#7b7f9e;--line:#e6e8f3;--row:#eef0f7;
+--ctrl:#fafbff;--hover:#f6f6fd;--up:#0a8a5c;--dn:#d8442f;--rail:#2b2f55;--accent:#c27a00;--soft:#fbf1dd;--bar2:#7c86c9;
+--shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
+.rail{position:fixed;left:0;top:0;bottom:0;width:64px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;z-index:5}
+.rail a{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:11px;font-weight:700;text-align:center;line-height:1.15;opacity:.75}
+.rail a:hover{background:rgba(255,255,255,.12);opacity:1}
+.rail a.on{background:var(--accent);opacity:1;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+main{margin-left:64px;padding:18px 20px 60px;max-width:1500px}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:14px}
+.head{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline}
+.head h1{font-size:19px;margin:0}
+.chip{display:inline-block;background:var(--soft);color:var(--accent);font-weight:700;font-size:11px;padding:2px 9px;border-radius:99px}
+.head .meta{color:var(--ink2);font-size:12px}
+.head .meta b{color:var(--dn)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.kpi{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 16px}
+.kpi .l{color:var(--ink2);font-size:11.5px}
+.kpi .v{font-size:24px;font-weight:700;line-height:1.25}
+.kpi .v small{font-size:12px;color:var(--ink2);font-weight:500;margin-left:4px}
+.kpi .s{color:var(--note);font-size:11.5px}
+.seg{display:inline-flex;background:var(--bg);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;padding:6px 12px;border-radius:8px;font:inherit;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.seg button b{font-weight:700;color:var(--ink3);margin-left:4px;font-size:11.5px}
+.seg button.on{background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 1px 4px rgba(68,72,140,.15)}
+.seg button.on b{color:var(--accent)}
+.filt{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.filt .lb{color:var(--ink2);font-size:11.5px;margin-right:4px}
+.tg{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--ctrl);border-radius:99px;padding:5px 12px;cursor:pointer;user-select:none;color:var(--ink2)}
+.tg.on{border-color:var(--accent);background:var(--soft);color:var(--ink);font-weight:600}
+.tg i{width:8px;height:8px;border-radius:50%;background:var(--ink3);display:inline-block}
+.tg.on i{background:var(--accent)}
+.tg:focus-visible,.seg button:focus-visible,.ib:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input[type=text],input[type=number],input[type=date],select{font:inherit;color:var(--ink);background:var(--ctrl);border:1px solid var(--line);border-radius:9px;padding:6px 9px}
+input[type=number]{width:74px}
+#f-q{width:170px}
+details.more{margin-top:10px}
+details.more summary,details.notefull summary{cursor:pointer;color:var(--ink2);font-size:12px}
+.legend{color:var(--note);font-size:11.5px;margin-top:10px;line-height:1.7}
+.legend b{color:var(--ink2)}
+details.notefull{margin-top:6px}
+.note{color:var(--note);font-size:11.5px;line-height:1.8;margin-top:6px}
+.note b{color:var(--ink2)}
+.note code,.ref code{background:var(--bg);border-radius:5px;padding:0 4px;font-size:11px;color:var(--ink2)}
+.twrap{overflow-x:auto}
+table.t{border-collapse:collapse;width:100%;min-width:900px}
+table.t th{position:sticky;top:0;background:var(--card);color:var(--ink3);font-weight:600;font-size:11.5px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.t th.s{cursor:pointer}
+table.t th.s:hover{color:var(--ink)}
+table.t th .ar{color:var(--accent)}
+table.t td{padding:9px 10px;border-bottom:1px solid var(--row);vertical-align:middle}
+table.t tbody tr[data-rc]{cursor:pointer}
+table.t tbody tr[data-rc]:hover{background:var(--hover)}
+table.t tbody tr.sel{background:var(--soft)}
+table.t tbody tr.tb .nm b,table.t tbody tr.tb .big{color:var(--ink2)}
+.nm b{font-size:14px;display:block;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm .sub{display:block;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--note);font-size:11.5px;white-space:nowrap}
+.big{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
+.bar{height:6px;background:var(--row);border-radius:4px;margin:4px 0 3px;width:110px;overflow:hidden;position:relative}
+.bar span{display:block;height:100%;border-radius:4px}
+.bar.dd span{background:var(--bar2)}
+.bar.dry span{background:var(--accent)}
+.bar.dry.over span{background:repeating-linear-gradient(45deg,var(--accent),var(--accent) 4px,#e3b866 4px,#e3b866 8px)}
+.bd{display:inline-block;font-size:11px;font-weight:700;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.k-stick{background:#e8ebfb;color:#3d4aa8}
+.k-touch{background:#f1f1f6;color:#6b6f8c;border:1px dashed #b9bcd6}
+.m-up{background:#e3f0ff;color:#1c5fb8}.m-deal{background:#e2f5f1;color:#0f7a68}.m-theme{background:#f1eafd;color:#6a3fc0}
+.m-unk{background:#eeeef2;color:#5c6080}.m-none{background:transparent;color:var(--ink3);border:1px dashed var(--ink3)}
+.w-earn{background:#fde8e4;color:#b8321f}.w-tb{background:#fff1ee;color:#b8321f;border:1px solid #f3c6bd}
+.up{color:var(--up)}.dn{color:var(--dn)}.na{color:var(--ink3)}
+.muted{color:var(--ink3)}.warn{color:var(--dn)}.good{color:var(--up)}
+svg.spark{display:block}
+svg.spark polyline{fill:none;stroke:var(--ink2);stroke-width:1.5}
+svg.spark .spm{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 2}
+svg.spark .spd{fill:var(--accent)}svg.spark .spe{fill:var(--ink)}
+.empty{padding:28px;text-align:center;color:var(--note)}
+.card h2{font-size:14px;margin:0 0 8px}
+/* 銘柄カード（右から出るパネル） */
+#ov{position:fixed;inset:0;background:rgba(31,35,64,.28);opacity:0;pointer-events:none;transition:.18s;z-index:8}
+#ov.on{opacity:1;pointer-events:auto}
+#dw{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:var(--bg);transform:translateX(102%);transition:.2s;z-index:9;overflow-y:auto;padding:14px 16px 40px;box-shadow:-10px 0 30px rgba(31,35,64,.18)}
+#dw.on{transform:none}
+.dh{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.dh h2{margin:0;font-size:18px}
+.dh .px{font-size:15px;font-weight:700}
+.dh .sp{flex:1}
+.dh .dbt{display:flex;gap:6px;flex:none}
+.ib{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 11px;font:inherit;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.ib:hover{color:var(--ink)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.step{background:var(--card);border-radius:12px;padding:9px 11px;position:relative;box-shadow:var(--shadow)}
+.step .l{font-size:11px;color:var(--ink2)}.step .v{font-size:15px;font-weight:700}.step .s{font-size:11px;color:var(--note)}
+.step:not(:last-child)::after{content:"›";position:absolute;right:-9px;top:50%;transform:translateY(-50%);color:var(--ink3);font-size:16px;z-index:1}
+.sec{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:13px 15px;margin-bottom:12px}
+.sec h3{margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec h3 .n{background:var(--accent);color:#fff;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.sec h3 .hint{font-weight:400;color:var(--note);font-size:11.5px}
+.mat{white-space:pre-wrap;line-height:1.7;margin-top:8px}
+.kv{display:grid;grid-template-columns:minmax(110px,max-content) 1fr;gap:4px 10px;margin-top:8px}
+.kv span{color:var(--ink2)}
+.kv b{font-weight:500}
+.unset{border:1px dashed var(--ink3);border-radius:10px;padding:10px 12px;color:var(--ink2);background:var(--ctrl);margin-top:6px}
+.ref{color:var(--note);font-size:11.5px;line-height:1.7;margin-top:8px}
+.ref b{color:var(--ink2)}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.tfb{display:inline-flex;gap:4px;margin-left:auto}
+.tfb button{border:1px solid var(--line);background:var(--ctrl);border-radius:8px;padding:3px 10px;font:inherit;cursor:pointer;color:var(--ink2)}
+.tfb button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.cl{font-size:11px;color:var(--ink2);margin:8px 0 6px;display:flex;flex-wrap:wrap;align-items:center}
+.cl:first-child{margin-top:2px}
+.cl i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin:0 4px 0 10px}
+.cl .rt{margin-left:auto;color:var(--note)}
+svg.ch{display:block;width:100%}
+svg.ch text{font-size:10px;fill:#7b7f9e}
+table.m{border-collapse:collapse;width:100%}
+table.m th,table.m td{padding:5px 8px;border-bottom:1px solid var(--row);text-align:right;font-variant-numeric:tabular-nums}
+table.m th{color:var(--ink3);font-weight:600;font-size:11.5px}
+table.m th:first-child,table.m td:first-child{text-align:left}
+table.m.dl th,table.m.dl td{text-align:left}
+.vp{display:flex;align-items:flex-end;gap:4px;height:92px;border-bottom:1px solid var(--line);position:relative;margin-top:6px}
+.vp div{flex:1;background:#c9cde6;border-radius:3px 3px 0 0;position:relative}
+.vp div.sh{background:var(--accent)}
+.vp div.now{background:var(--ink)}
+.vpl{display:flex;gap:4px;font-size:9.5px;color:var(--note);margin-top:3px}
+.vpl span{flex:1;text-align:center;overflow:hidden}
+.hb{display:grid;grid-template-columns:86px 1fr 96px;gap:6px;align-items:center;margin-top:6px}
+.hb .b{height:10px;border-radius:5px;background:var(--row);overflow:hidden}
+.hb .b span{display:block;height:100%;border-radius:5px}
+.pos{display:flex;flex-wrap:wrap;gap:6px}
+.pos span{background:var(--bg);border-radius:8px;padding:3px 9px;font-size:12px}
+.fg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.fg div{background:var(--bg);border-radius:10px;padding:7px 9px}
+.fg .l{font-size:11px;color:var(--ink2)}.fg .v{font-weight:700;font-size:14px}
+.log label{margin-right:12px}
+.log input[type=text]{width:100%;margin:8px 0}
+.log .filt{gap:8px 12px}
+.log #d-msg{display:block;background:var(--bg);border-radius:8px;padding:8px;font-size:11.5px;word-break:break-all;margin-top:8px;min-height:18px}
+#declog{font-size:12px;color:var(--ink2)}
+.foot{color:var(--note);font-size:11.5px;line-height:1.8}
+@media(max-width:860px){
+ .rail{position:static;width:auto;height:auto;flex-direction:row;padding:8px 10px;justify-content:flex-start}
+ .rail a{height:38px;width:auto;padding:0 12px}
+ main{margin-left:0;padding:12px 10px 60px}
+ .kpis{grid-template-columns:1fr 1fr}
+ .c-sp,.c-to,.c-wr{display:none}
+ table.t{min-width:0}
+ .bar{width:64px}
+ .nm b,.nm .sub{max-width:150px}
+ table.t td,table.t th{padding:8px 6px}
+ .steps{grid-template-columns:1fr 1fr}.step::after{display:none}
+ .g2{grid-template-columns:1fr}.fg{grid-template-columns:1fr 1fr}
+ .dh{flex-wrap:wrap}.dh .dbt{flex-basis:100%;justify-content:flex-end}
+}
+</style></head><body>
+<nav class="rail" aria-label="ページ">
+  <a class="on" href="./" aria-current="page">S高<br>押し目</a>
+  <a href="./backtest_dip.html">押し目<br>検証</a>
+  <a href="./backtest.html">S高<br>検証</a>
+  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>
+</nav>
+<main>
+  <div class="card head">
+    <h1>ストップ高後の押し目</h1><span class="chip">東証グロース＋スタンダード</span>
+    <span class="meta" id="meta">データ基準日 @@TARGET@@（終値） ／ 生成 @@GENERATED@@ JST@@DROP_NOTE@@</span>
+  </div>
+  <div class="kpis" id="kpis"></div>
 
-function fmt(v, suf, nd) {
-  if (v === null || v === undefined || v === '') return NA;
-  if (typeof v === 'number') return v.toFixed(nd === undefined ? 1 : nd) + (suf || '');
-  return v + (suf || '');
+  <div class="card">
+    <div class="filt">
+      <span><span class="lb">S高からの日数</span><span class="seg" id="seg-stage"></span></span>
+      <span><span class="lb">S高の種別</span><span class="seg" id="seg-kind"></span></span>
+      <span><span class="lb">市場</span><span class="seg" id="seg-mkt"></span></span>
+    </div>
+    <div class="filt" style="margin-top:10px">
+      <span class="tg" data-k="man" role="button" tabindex="0" aria-pressed="false"><i></i><span>材料入力済みだけ</span></span>
+      <span class="tg" data-k="noTb" role="button" tabindex="0" aria-pressed="false"><i></i><span>タブー該当を隠す</span></span>
+      <span class="tg" data-k="noEarn" role="button" tabindex="0" aria-pressed="false"><i></i><span>決算<span id="tg-earn-n">@@EARN_DAYS@@</span>営業日以内を隠す</span></span>
+      <span class="tg" data-k="liq" role="button" tabindex="0" aria-pressed="false"><i></i><span>代金<span id="tg-liq-n">@@LIQ_OKU@@</span>億円以上</span></span>
+      <span><span class="lb">材料</span><select id="f-mcl"></select></span>
+      <input type="text" id="f-q" placeholder="コード・銘柄・業種で検索">
+      <button type="button" class="ib" id="f-reset">リセット</button>
+      <span class="sub" id="cnt"></span>
+    </div>
+    <details class="more"@@DETAILS_OPEN@@><summary>数値で絞る（高値からの下落率・枯れ比・代金・決算までの日数）</summary>
+      <div class="filt" style="margin-top:8px">
+        <span><span class="lb">高値から</span><input type="number" id="f-ddmin" step="1" placeholder="下限"@@V_DDMIN@@> 〜 <input type="number" id="f-ddmax" step="1" placeholder="上限"@@V_DDMAX@@> %</span>
+        <span><span class="lb">枯れ比（当日）≤</span><input type="number" id="f-dry" step="5" placeholder="%"@@V_DRY@@> %</span>
+        <span><span class="lb">代金(20日) ≥</span><input type="number" id="f-to" step="0.5" min="0" placeholder="@@LIQ_OKU@@"> 億円</span>
+        <span><span class="lb">決算まで</span><input type="number" id="f-earnd" step="1" min="0" placeholder="@@EARN_DAYS@@"> 営業日以内を隠す</span>
+      </div>
+      <div class="ref">空欄なら絞らない。トグルは 代金@@LIQ_OKU@@億円・決算@@EARN_DAYS@@営業日 の決め打ちで、ここに数値を入れるとそちらを優先する（トグルも入る）。@@GATE_ON_BOX@@</div>
+    </details>
+    <div class="legend">
+      <b>高値から</b>＝S高後の最高値からどれだけ下げたか（バーが長いほど深い）。
+      <b>出来高の枯れ</b>＝S高日の出来高を100としたきょうの出来高（バーが短いほど枯れている。縞は100%超＝S高日より多い）。
+      <b>値動き</b>の縦線がS高日。いずれも事実の表示で、良し悪しの判定ではない（検証では無選別を上回らなかった）。
+    </div>
+    <details class="notefull"><summary>読み方と注意（全文）</summary>
+<div class="note">
+<b>読み方</b>：この表は「買うべき銘柄」を選んだものではない。直近@@SH_WINDOW@@営業日にストップ高をつけた銘柄を全部並べ、
+<b>S高からの日数・高値からの下落率・出来高枯れ比</b>で押し目の段階を本人が読み取るためのもの。合成スコア・総合判定は置かない。<br>
+<b>S高からの日数</b> = S高日のバーから当日のバーまでの本数（当日S高=0。実際に取引があった日だけを数えるので、祝日・休場日は入らない）。S高日が日足に無ければ「@@NA@@」。
+<b>S高後の値動き</b> = S高日の@@SPARK_BEFORE@@本前から当日までの調整後終値（縦線がS高日）。<br>
+<b>出来高枯れ比</b> = 当日出来高 ÷ S高日出来高（%）。5日平均版は 直近5日平均 ÷ S高日。分母0は「@@NA@@」。
+<b>高値からの日数</b> = S高日以降の最高値を最後に付けた日から当日までの営業日数（0=当日が最高値）。
+<b>代金</b> = 20日平均売買代金(億円, 当日を含む直近20本の AdjC×AdjVo 平均)。<br>
+<b>S高種別</b> = S高日の終値が当日高値と同値なら「@@SH_STICK@@」、下回れば「@@SH_TOUCH@@」（生値の H/C で判定）。
+<code>UL</code> は上限に<b>触れた</b>フラグで、引けまで買われ続けたことを意味しない。
+どちらが有利かは<b>未検証</b>なので、並び順・抽出条件には使っていない【推測】。<br>
+<b>決算まで</b> = 手入力 <code>manual/&lt;code&gt;.yaml</code> の <code>earnings_date</code> が主。
+<code>/equities/earnings-calendar</code> は<b>翌営業日発表分しか返さない限定フィード</b>（date/from/to/code を無視する・実測）なので、
+<b>空欄は「発表予定なし」を意味しない</b>。営業日数は土日のみ考慮で祝日未対応（多めに出る）。<br>
+<b>トグル</b>：「決算@@EARN_DAYS@@営業日以内を隠す」「代金@@LIQ_OKU@@億円以上」は決め打ちの値で、「数値で絞る」に数値を入れるとそちらを優先する。
+決算日が分からない銘柄は隠さず、代金が出せない銘柄（20本未満）は代金で絞ると隠れる。
+「タブー該当を隠す」は 自己資本比率≤@@TABOO_EQ@@% か 営業CF3期連続マイナス の銘柄を隠す（財務が取れない「@@NA@@」の銘柄は隠さない）。<br>
+@@GATE_NOTE@@
+本体 kabu-monitor では「直近で最も上げた順」に並べた指標がのちに逆相関と判明した例（M2≥95 で -2.21%）があり、
+<b>枯れ比・下落率にも同じ罠がありうる【推測】</b>。検証を通すまでは表示のみで、抽出条件・並び順の根拠には使わない。<br>
+<b>行をクリック</b>すると、右から銘柄カードが開く（← → で前後の銘柄・Esc で閉じる）。カードには
+①材料・材料分類・継続性（手入力）②チャート（日足／週足・5/25/75本線・MACD・RCI9/26）
+③S高日=100の出来高推移・下落日と反発日の平均出来高・信用買残3週と信用倍率・買残÷浮動株・同業種の当日上昇本数
+④位置要約・財務・決算日 ⑤過去2年のS高エピソード ⑥判断の記録（判断ログ） を置いた。
+<b>信用倍率＝買残÷売残で、日証金の貸借倍率とは別物</b>（日証金分はJ-Quants非配信）。<br>
+「@@NA@@」はデータ取得不可・算出不能、「@@MATERIAL_UNSET@@」は手入力待ち。材料の中身はJ-Quants非配信のためTDnet/EDINETで確認すること。<br>
+<b>判断ログ</b>は自分で書いた記録で、システムの推奨ではない。@@DECISION_HOLD@@営業日後の終値との差を機械的に出すだけで、
+「当たり/外れ」の判定でも次の売買の根拠でもない。件数が貯まるまでは方向すら読めない【推測】。<br>
+本表は手法に基づく機械的抽出であり投資助言ではない。最終判断は自己責任。
+</div>
+    </details>
+  </div>
+
+  <div class="card" style="padding:6px 8px 10px">
+    <div class="twrap"><table class="t"><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+
+  <div class="card">
+    <h2 id="declog-h">判断ログ（買う／見送りの記録と @@DECISION_HOLD@@営業日後の実績）</h2>
+    <div id="declog"></div>
+  </div>
+
+  <div class="foot">
+    既定の並びは S高日が新しい順 → 枯れ比が低い順。見出しをクリックすると並べ替え（昇順 → 降順 → 既定の並び）。
+    行をクリックすると右から銘柄カードが開く（← → で前後の銘柄・Esc で閉じる）。<br>
+    本表は機械的な抽出であり投資助言ではない。最終判断は自己責任。
+  </div>
+</main>
+<div id="ov"></div>
+<aside id="dw" aria-hidden="true" aria-label="銘柄カード"></aside>
+"""
+
+_CHART_JS = r"""<script>
+// ---- チャート（素の SVG・外部ライブラリなし） ------------------------------------
+// 2026-12-02 に Chart.js（CDN）から置き換えた（本人承認で凍結を解除）。出す内容は従来どおり
+// 日足／週足・ローソク足・5/25/75本線・MACD（MACD・シグナル・ヒストグラム）・RCI9/26。
+// DATA[code].chart.d / .w は CHART_KEYS の順の配列（build_series の出力をそのまま詰めたもの）。
+const K = {};
+CHART_KEYS.forEach(function (k, i) { K[k] = i; });
+const CHART_UP = '#0a8a5c', CHART_DN = '#d8442f';      // 上げ=緑・下げ=赤（このページの従来どおり）
+const MA_COLS = [['ma5', '#e39a1c'], ['ma25', '#3d7fd6'], ['ma75', '#9b6ad6']];
+function has(v) { return v !== null && v !== undefined && v !== ''; }
+function yscale(mn, mx, T, B) {
+  if (mx === mn) { mx += 1; mn -= 1; }
+  return function (v) { return T + (mx - v) * (B - T) / (mx - mn); };
 }
-function cellHtml(col, r) {
-  const v = r[col.k];
-  const na = (v === null || v === undefined || v === '');
-  let txt, cls = col.num ? 'num' : '';
-  // タブーは3値: 財務が取れていない=—／該当なし=空欄／該当=理由（—と空欄を取り違えない）
-  if (col.k === 'tb') {
-    if (r.tbh === null || r.tbh === undefined) return '<td class="na">' + NA + '</td>';
-    if (!r.tbh) return '<td></td>';
-    return '<td class="warn">' + esc(v) + '</td>';
-  }
-  if (na) { txt = (col.k === 'mcl') ? MATERIAL_UNSET : NA; cls += ' na'; }
-  else if (col.k === 'p')   txt = '¥' + fmt(v, '', 1);
-  else if (col.k === 'ch')  txt = (v >= 0 ? '+' : '') + fmt(v, '%', 2);
-  else if (col.k === 'dd')  txt = fmt(v, '%', 1);
-  else if (col.k === 'dry' || col.k === 'dry5') {
-    txt = fmt(v, '%', v < 10 ? 1 : 0);   // 0.4% を「0%」と丸めない（—と紛らわしいため）
-    if (v <= 30) cls += ' dry-low';
-  }
-  else if (col.k === 'to' || col.k === 'cap') txt = fmt(v, '', 1);
-  else if (col.k === 'dp')  txt = fmt(v, '日', 0);
-  else if (col.k === 'ed')  {
-    txt = fmt(v, '日', 0) + (r.es ? '(' + r.es + ')' : '');
-    if (v <= 5) cls += ' earn-near';
-  }
-  else if (col.k === 'sk') {
-    // 同系色（青灰）の淡いバッジ。緑=良い/赤=悪い は付けない（どちらが有利かは未検証）
-    txt = '<span class="skind ' + (v === SH_STICK ? 'k-stick' : 'k-touch') + '">' + esc(v) + '</span>';
-  }
-  else if (col.k === 'tb')  { txt = v; cls += ' warn'; }
-  else txt = esc(v);
-  return '<td class="' + cls.trim() + '">' + txt + '</td>';
+function pathOf(rows, i, X, Y) {
+  let d = '', pen = false;
+  rows.forEach(function (r, k) {
+    const v = r[i];
+    if (!has(v)) { pen = false; return; }
+    d += (pen ? 'L' : 'M') + X(k).toFixed(1) + ' ' + Y(v).toFixed(1);
+    pen = true;
+  });
+  return d;
 }
-function cmp(a, b) {
-  const va = a[sortKey], vb = b[sortKey];
-  const na = (va === null || va === undefined || va === '');
-  const nb = (vb === null || vb === undefined || vb === '');
-  if (na && nb) return 0;
-  if (na) return 1;              // 値が無い行は向きによらず最後
-  if (nb) return -1;
-  let d = (va < vb) ? -1 : (va > vb) ? 1 : 0;
-  if (d === 0 && sortKey !== 'dry') {   // 同値は既定の第2キー（枯れ比の低い順）で割る
-    const da = a.dry, db = b.dry;
-    if (da === null && db === null) return 0;
-    if (da === null) return 1;
-    if (db === null) return -1;
-    return (da < db) ? -1 : (da > db) ? 1 : 0;
-  }
-  return d * sortDir;
+function tick(v) {
+  return Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP')
+                            : (Math.round(v * 10) / 10).toLocaleString('ja-JP');
 }
-// ---- 層B: 銘柄カード（チャートで見えない情報だけ） --------------------------
-let vchart = null;
+function lab(s) { return String(s === null || s === undefined ? '' : s).replace(/[<>&"]/g, ''); }
+function candle(rows, shi, peak, W) {
+  const H = 250, L = 6, Rr = 54, T = 10, B = H - 20, n = rows.length;
+  if (!n) return '';
+  let mn = Infinity, mx = -Infinity;
+  rows.forEach(function (r) {
+    if (has(r[K.l])) mn = Math.min(mn, r[K.l]);
+    if (has(r[K.h])) mx = Math.max(mx, r[K.h]);
+  });
+  if (mn === Infinity || mx === -Infinity) return '<div class="unset">' + NA + '（四本値が無い）</div>';
+  if (has(peak)) mx = Math.max(mx, peak);
+  const pad = (mx - mn) * 0.05; mn -= pad; mx += pad;
+  const bw = (W - L - Rr) / n, X = function (k) { return L + bw * (k + 0.5); }, Y = yscale(mn, mx, T, B);
+  let s = '';
+  for (let g = 0; g <= 4; g++) {
+    const v = mn + (mx - mn) * g / 4, y = Y(v);
+    s += '<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#eef0f7"/>'
+       + '<text x="' + (W - Rr + 5) + '" y="' + (y + 3).toFixed(1) + '">' + tick(v) + '</text>';
+  }
+  const stp = Math.max(1, Math.round(n / 6));
+  rows.forEach(function (r, k) {
+    if (k % stp === 0) s += '<text x="' + X(k).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="' + (k === 0 ? 'start' : 'middle') + '">' + lab(r[K.d]) + '</text>';
+  });
+  if (has(shi) && shi >= 0 && shi < n) {
+    s += '<rect x="' + (X(shi) - bw / 2 - 1).toFixed(1) + '" y="' + T + '" width="' + (bw + 2).toFixed(1) + '" height="' + (B - T) + '" fill="#fbf1dd"/>'
+       + '<text x="' + X(shi).toFixed(1) + '" y="' + (T + 9) + '" text-anchor="middle" style="fill:#c27a00;font-weight:700">S高</text>';
+  }
+  if (has(peak)) {
+    const y = Y(peak);
+    s += '<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#c27a00" stroke-dasharray="4 3"/>'
+       + '<text x="' + (L + 4) + '" y="' + (y - 4).toFixed(1) + '" style="fill:#c27a00">S高後の高値 ' + tick(peak) + '</text>';
+  }
+  rows.forEach(function (r, k) {
+    const o = r[K.o], h = r[K.h], l = r[K.l], c = r[K.c];
+    if (!has(o) || !has(c) || !has(h) || !has(l)) return;
+    const col = c >= o ? CHART_UP : CHART_DN, x = X(k).toFixed(1);
+    const y1 = Y(Math.max(o, c)), y2 = Y(Math.min(o, c));
+    s += '<line x1="' + x + '" x2="' + x + '" y1="' + Y(h).toFixed(1) + '" y2="' + Y(l).toFixed(1) + '" stroke="' + col + '"/>'
+       + '<rect x="' + (X(k) - bw * 0.32).toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + (bw * 0.64).toFixed(1)
+       + '" height="' + Math.max(1, y2 - y1).toFixed(1) + '" fill="' + col + '"/>';
+  });
+  MA_COLS.forEach(function (m) {
+    s += '<path d="' + pathOf(rows, K[m[0]], X, Y) + '" fill="none" stroke="' + m[1] + '" stroke-width="1.3"/>';
+  });
+  return '<svg class="ch" viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" role="img" aria-label="ローソク足と移動平均線">' + s + '</svg>';
+}
+function sub(rows, W, lines, bar, rng, guides) {
+  const H = 84, L = 6, Rr = 54, T = 6, B = H - 6, n = rows.length;
+  if (!n) return '';
+  const idx = lines.map(function (x) { return x[0]; }).concat(bar === null ? [] : [bar]);
+  const any = rows.some(function (r) { return idx.some(function (i) { return has(r[i]); }); });
+  if (!any) return '<div class="sub">' + NA + '（本数が足りず算出できない）</div>';
+  let mn = Infinity, mx = -Infinity;
+  if (rng) { mn = rng[0]; mx = rng[1]; }
+  else {
+    rows.forEach(function (r) { idx.forEach(function (i) { if (has(r[i])) { mn = Math.min(mn, r[i]); mx = Math.max(mx, r[i]); } }); });
+    mn = Math.min(mn, 0); mx = Math.max(mx, 0);
+  }
+  const bw = (W - L - Rr) / n, X = function (k) { return L + bw * (k + 0.5); }, Y = yscale(mn, mx, T, B);
+  let s = '';
+  (guides || [0]).forEach(function (g) {
+    if (g >= mn && g <= mx) {
+      const y = Y(g).toFixed(1);
+      s += '<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y + '" y2="' + y + '" stroke="#e6e8f3"/>'
+         + '<text x="' + (W - Rr + 5) + '" y="' + (+y + 3).toFixed(1) + '">' + g + '</text>';
+    }
+  });
+  if (bar !== null) rows.forEach(function (r, k) {
+    const v = r[bar];
+    if (!has(v)) return;
+    const y0 = Y(0), y = Y(v);
+    s += '<rect x="' + (X(k) - bw * 0.3).toFixed(1) + '" y="' + Math.min(y, y0).toFixed(1) + '" width="' + (bw * 0.6).toFixed(1)
+       + '" height="' + Math.max(0.5, Math.abs(y - y0)).toFixed(1) + '" fill="#c9cde6"/>';
+  });
+  lines.forEach(function (m) {
+    s += '<path d="' + pathOf(rows, m[0], X, Y) + '" fill="none" stroke="' + m[1] + '" stroke-width="1.3"/>';
+  });
+  return '<svg class="ch" viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" role="img">' + s + '</svg>';
+}
+// tf = 'd'（日足）/ 'w'（週足）。S高日の帯と「S高後の高値」の線は日足だけに引く
+function drawCharts(code, tf, peak) {
+  const box = document.getElementById('chbox');
+  if (!box) return;
+  document.querySelectorAll('#dw .tfb button').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-tf') === tf);
+  });
+  const d = DATA[code] || {}, ch = d.chart || {}, rows = ch[tf] || [];
+  if (!rows.length) { box.innerHTML = '<div class="unset">チャートデータ不足（新規上場等）</div>'; return; }
+  const W = Math.max(320, Math.floor(box.clientWidth || 680));
+  const u = (tf === 'w') ? '週' : '日', last = rows[rows.length - 1];
+  box.innerHTML = '<div class="cl">ローソク足<i style="background:#e39a1c"></i>5' + u + '線<i style="background:#3d7fd6"></i>25' + u
+      + '線<i style="background:#9b6ad6"></i>75' + u + '線<span class="rt">' + (tf === 'w' ? '週足' : '日足') + ' ' + rows.length
+      + '本（' + lab(rows[0][K.d]) + '〜' + lab(last[K.d]) + '）終値 ' + (has(last[K.c]) ? tick(last[K.c]) : NA) + '</span></div>'
+    + candle(rows, tf === 'd' ? d.shd : null, tf === 'd' ? peak : null, W)
+    + '<div class="cl">MACD<i style="background:#e39a1c"></i>MACD<i style="background:#d8442f"></i>シグナル<i style="background:#c9cde6"></i>ヒストグラム</div>'
+    + sub(rows, W, [[K.macd, '#e39a1c'], [K.sig, '#d8442f']], K.hist, null, [0])
+    + '<div class="cl">RCI<i style="background:#e39a1c"></i>9<i style="background:#3d7fd6"></i>26</div>'
+    + sub(rows, W, [[K.rci9, '#e39a1c'], [K.rci26, '#3d7fd6']], null, [-100, 100], [-80, 0, 80]);
+}
+</script>"""
+
+_TABLE_JS = r"""<script>
+// ---- 層A: 一覧 -------------------------------------------------------------
+// 既定の並びは Python 側（render の sorted）で確定済みで、ROWS はその順で出力されている。
+// 見出しをクリックするまで JS では並べ替えない（既定順の正しさをテストで固定できるようにするため）。
+const st = {stage: 'all', kind: '', mkt: '', mcl: '', q: '', man: false, noTb: false,
+            noEarn: false, liq: false, sortK: null, sortDir: 1, sel: null, tf: 'd'};
+let cur = [];
+const NAH = '<span class="na">' + NA + '</span>';
 function esc(s) {
   return String(s === null || s === undefined ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
-function nv(v, nd, suf) {
-  if (v === null || v === undefined || v === '') return '<span class="muted">' + NA + '</span>';
-  return (typeof v === 'number' ? v.toFixed(nd === undefined ? 1 : nd) : esc(v)) + (suf || '');
+function fx(v, nd, suf) { return has(v) ? Number(v).toFixed(nd) + (suf || '') : NAH; }
+function pct(v) {   // 0.4% を「0%」と丸めない（「—」と紛らわしいため）。None は「—」
+  return has(v) ? Number(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + '%' : NAH;
 }
-function sv(v, nd, suf) {   // 符号つき
-  if (v === null || v === undefined) return '<span class="muted">' + NA + '</span>';
-  return (v >= 0 ? '+' : '') + v.toFixed(nd === undefined ? 1 : nd) + (suf || '');
+function sg(v, nd, suf) {   // 値動きの向きだけ色を付ける（上げ=緑・下げ=赤）
+  if (!has(v)) return NAH;
+  return '<span class="' + (v > 0 ? 'up' : (v < 0 ? 'dn' : '')) + '">' + (v > 0 ? '+' : '')
+       + Number(v).toFixed(nd) + (suf || '') + '</span>';
 }
-function kv(k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>'; }
+function sv(v, nd, suf) {   // 符号つき・色なし
+  if (!has(v)) return NAH;
+  return (v >= 0 ? '+' : '') + Number(v).toFixed(nd) + (suf || '');
+}
+function yen(v) { return has(v) ? '¥' + Number(v).toLocaleString('ja-JP', {maximumFractionDigits: 1}) : NAH; }
+function md(s) { return has(s) ? String(s).slice(5).replace('-', '/') : ''; }
+function nfkc(s) { s = String(s || ''); return s.normalize ? s.normalize('NFKC') : s; }
 function ku(n) {   // 株数を千株単位で
-  if (n === null || n === undefined) return '<span class="muted">' + NA + '</span>';
-  return (n / 1000).toFixed(0) + '千株';
+  return has(n) ? Math.round(n / 1000).toLocaleString('ja-JP') + '千株' : NAH;
 }
-function secMaterial(c) {
-  let h = '<section><h3>材料（手入力）</h3>';
-  h += kv('分類', c.material_class && c.material_class !== MATERIAL_UNSET
-          ? esc(c.material_class) : '<span class="muted">' + MATERIAL_UNSET + '</span>');
-  h += c.material ? '<div class="body">' + esc(c.material) + '</div>'
-                  : '<div class="body muted">未入力（manual/&lt;code&gt;.yaml に material を書く）</div>';
-  if (c.continuity) h += '<div class="body">継続性: ' + esc(c.continuity) + '</div>';
-  if (c.note) h += '<div class="body muted">' + esc(c.note) + '</div>';
-  h += '<div class="ref">材料の中身はJ-Quants非配信。TDnet/EDINET で確認して手入力する。</div>';
-  return h + '</section>';
+function dku(n) {  // 買い残の前週比。増減に良し悪しの色は付けない
+  if (!has(n)) return NAH;
+  return (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.round(Math.abs(n) / 1000).toLocaleString('ja-JP') + '千株';
 }
-function secPosition(c) {
-  const f = c.funda || {};
-  let h = '<section><h3>位置とファンダ（一覧から移動）</h3>';
-  h += kv('位置', esc(c.pos));
-  h += kv('決算日', c.earn && c.earn.date
-          ? esc(c.earn.date) + '（' + esc(c.earn.src) + '）あと ' + nv(c.earn.bdays, 0, '営業日')
-          : '<span class="muted">' + NA + '</span>');
-  h += kv('自己資本比率', nv(f.eqar, 1, '%'), (f.eqar !== null && f.eqar <= 30) ? 'warn' : '');
-  h += kv('営業利益率', f.opm === null || f.opm === undefined
-          ? '<span class="muted">' + NA + '</span>' : (f.opm * 100).toFixed(1) + '%');
-  h += kv('ROE', nv(f.roe, 1, '%'));
-  h += kv('増益', nv(f.trend, 0));
-  h += kv('時価総額', nv(f.cap, 1, '億'));
-  h += kv('出来高倍(20日平均比)', nv(f.volx, 1, '倍'));
-  h += kv('P.O. / MACD', (f.po === true ? '○' : f.po === false ? '×' : NA) + ' / '
-          + (f.macd === true ? '○' : f.macd === false ? '×' : NA));
-  h += kv('逆指値目安(直近5日安値)', nv(f.stop_loss, 0));
-  if (c.taboo_hit) h += kv('タブー', esc(c.taboo), 'warn');
-  return h + '</section>';
+function ox(v) { return v === true ? '○' : v === false ? '×' : NA; }
+function ref(s) { return '<div class="ref">' + s + '</div>'; }
+function row(rc) {
+  for (let i = 0; i < ROWS.length; i++) if (ROWS[i].rc === rc) return ROWS[i];
+  return null;
 }
-function secMargin(c) {
-  const m = c.margin || {}, ws = m.weeks || [];
-  let h = '<section><h3>信用残（週次・金曜時点）</h3>';
-  if (!ws.length) {
-    h += '<div class="body muted">' + NA + '（' + esc(m.reason || '取得不可') + '）</div>';
+function count(f) { return ROWS.filter(f).length; }
+
+const STAGES = [
+  ['all', 'すべて', function (r) { return true; }],
+  ['d0', '当日', function (r) { return r.since === 0; }],
+  ['d1', '1〜5日前', function (r) { return has(r.since) && r.since >= 1 && r.since <= 5; }],
+  ['d6', '6日以上前', function (r) { return has(r.since) && r.since >= 6; }]];
+function numv(id) {
+  const e = document.getElementById(id), v = e ? e.value.trim() : '';
+  if (v === '') return null;
+  const n = parseFloat(v);
+  return isNaN(n) ? null : n;
+}
+// トグルは決め打ち（代金 LIQ_OKU 億円・決算 EARN_DAYS 営業日）。「数値で絞る」に数値を入れたらそちらを優先する
+function liqMin() { const v = numv('f-to'); return v !== null ? v : (st.liq ? LIQ_OKU : null); }
+function earnMax() { const v = numv('f-earnd'); return v !== null ? v : (st.noEarn ? EARN_DAYS : null); }
+function passes(r) {
+  const sd = STAGES.filter(function (s) { return s[0] === st.stage; })[0] || STAGES[0];
+  if (!sd[2](r)) return false;
+  if (st.kind && r.sk !== st.kind) return false;          // 種別が「—」の行は「すべて」のときだけ出る
+  if (st.mkt && r.mk !== st.mkt) return false;
+  const m = r.mcl || MATERIAL_UNSET;
+  if (st.mcl && m !== st.mcl) return false;
+  if (st.man && m === MATERIAL_UNSET) return false;
+  if (st.noTb && r.tbh === true) return false;            // 財務が取れない（—）行は隠さない
+  const em = earnMax();
+  if (em !== null && has(r.ed) && r.ed <= em) return false;   // 決算日が分からない行は隠さない
+  const lm = liqMin();
+  if (lm !== null && !(has(r.to) && r.to >= lm)) return false; // 代金が出せない行は隠す（従来の f-to と同じ）
+  const a = numv('f-ddmin'), b = numv('f-ddmax'), y = numv('f-dry');
+  if ((a !== null || b !== null) && !has(r.dd)) return false;
+  if (a !== null && r.dd < a) return false;
+  if (b !== null && r.dd > b) return false;
+  if (y !== null && !(has(r.dry) && r.dry <= y)) return false;
+  if (st.q) {
+    // 検索は元の名前と表示名（NFKC）の両方に当てる。全角で打っても半角で打っても拾う
+    const hay = (r.c + ' ' + r.n + ' ' + (r.dn || '') + ' ' + (r.sec || '')).toLowerCase();
+    const q1 = st.q.toLowerCase(), q2 = nfkc(st.q).toLowerCase();
+    if (hay.indexOf(q1) < 0 && hay.indexOf(q2) < 0) return false;
+  }
+  return true;
+}
+
+function stageText(r) { return r.since === 0 ? 'きょう' : (has(r.since) ? r.since + '日前' : NA); }
+function kindBd(k) {
+  // 同系色（青灰）の淡いバッジ。緑=良い/赤=悪い は付けない（どちらが有利かは未検証）
+  if (!has(k)) return NAH;    // H/C が欠損して判定できない日は「—」（「一時」に倒さない）
+  return '<span class="bd ' + (k === SH_STICK ? 'k-stick' : 'k-touch') + '">' + esc(k) + '</span>';
+}
+function matBd(m) {
+  if (!m || m === MATERIAL_UNSET) return '<span class="bd m-none">未入力</span>';
+  return '<span class="bd ' + (MAT_CLASS[m] || 'm-unk') + '">' + esc(m) + '</span>';
+}
+function earnHtml(r) {
+  if (!has(r.edt)) return '';
+  const d = esc(md(r.edt)), est = (r.es && r.es !== '確定') ? '・' + esc(r.es) : '';
+  if (!has(r.ed)) return '<span class="sub">決算 ' + d + '（過去の日付' + est + '）</span>';
+  if (r.ed <= EARN_DAYS) {
+    return '<span class="bd w-earn">' + (r.ed === 0 ? '決算 きょう' : '決算まで ' + r.ed + '営業日')
+         + '（' + d + est + '）</span>';
+  }
+  return '<span class="sub">決算 ' + d + (est ? '（' + esc(r.es) + '）' : '') + '</span>';
+}
+function tbChips(r) {
+  const xs = r.tbs || [];
+  if (!xs.length) return '<span class="bd w-tb" title="' + esc(r.tb) + '">' + esc(r.tb || 'タブー該当') + '</span>';
+  return xs.map(function (x) {
+    return '<span class="bd w-tb" title="' + esc(x[1]) + '">' + esc(x[0]) + '</span>';
+  }).join(' ');
+}
+function tbCell(r) {
+  // タブーは3値: 財務が取れていない=—／該当なし=空欄／該当=理由（—と空欄を取り違えない）
+  if (r.tbh === null || r.tbh === undefined) return '<td class="c-wr na" title="財務データが取れていない">' + NA + '</td>';
+  if (!r.tbh) return '<td class="c-wr"></td>';
+  return '<td class="c-wr">' + tbChips(r) + '</td>';
+}
+function spark(r) {
+  const a = r.sp;
+  if (!a || a.length < 2) return NAH;
+  const w = 96, h = 30, p = 3;
+  const mn = Math.min.apply(null, a), mx = Math.max.apply(null, a);
+  const X = function (i) { return p + i * (w - 2 * p) / (a.length - 1); };
+  const Y = function (v) { return mx === mn ? h / 2 : p + (mx - v) * (h - 2 * p) / (mx - mn); };
+  const pts = a.map(function (v, i) { return X(i).toFixed(1) + ',' + Y(v).toFixed(1); }).join(' ');
+  let mk = '';
+  if (has(r.si) && r.si >= 0 && r.si < a.length) {
+    const x = X(r.si).toFixed(1);
+    mk = '<line class="spm" x1="' + x + '" x2="' + x + '" y1="1" y2="' + (h - 1) + '"/>'
+       + '<circle class="spd" r="2.6" cx="' + x + '" cy="' + Y(a[r.si]).toFixed(1) + '"/>';
+  }
+  return '<svg class="spark" width="' + w + '" height="' + h + '" role="img" aria-label="S高日から当日までの終値">'
+       + '<polyline points="' + pts + '"/>' + mk + '<circle class="spe" r="2.2" cx="' + X(a.length - 1).toFixed(1)
+       + '" cy="' + Y(a[a.length - 1]).toFixed(1) + '"/></svg>';
+}
+const COLS = [
+  {k: null,    t: '銘柄',          cls: ''},
+  {k: 'since', t: 'ストップ高',    cls: ''},
+  {k: null,    t: 'S高後の値動き', cls: 'c-sp'},
+  {k: 'dd',    t: '高値から',      cls: ''},
+  {k: 'dry',   t: '出来高の枯れ',  cls: ''},
+  {k: 'to',    t: '代金(20日)',    cls: 'c-to'},
+  {k: 'ch',    t: '株価',          cls: ''},
+  {k: 'mcl',   t: '材料・決算',    cls: ''},
+  {k: null,    t: '注意',          cls: 'c-wr'}
+];
+function rowHtml(r) {
+  const ddw = has(r.dd) ? Math.min(100, Math.abs(r.dd) / 60 * 100) : 0;   // None はバー幅0（0% とは出さない）
+  const dw = has(r.dry) ? Math.min(100, r.dry) : 0;
+  const eh = earnHtml(r);
+  return '<tr data-rc="' + esc(r.rc) + '" class="' + (r.tbh === true ? 'tb ' : '') + (st.sel === r.rc ? 'sel' : '') + '">'
+    + '<td class="nm"><b title="' + esc(r.n) + '">' + esc(r.dn || r.n) + '</b><span class="sub">' + esc(r.c) + ' ・ ' + esc(r.mk)
+    + (r.sec ? ' ・ ' + esc(r.sec) : '') + '</span></td>'
+    + '<td><span class="big">' + (has(r.sh) ? esc(md(r.sh)) : NAH) + '</span> <span class="sub">' + esc(stageText(r)) + '</span><br>' + kindBd(r.sk) + '</td>'
+    + '<td class="c-sp">' + spark(r) + '</td>'
+    + '<td><span class="big">' + fx(r.dd, 1, '%') + '</span><div class="bar dd"><span style="width:' + ddw.toFixed(1) + '%"></span></div>'
+    + '<span class="sub">高値から ' + (has(r.dp) ? r.dp + '日' : NA) + '</span></td>'
+    + '<td><span class="big">' + pct(r.dry) + '</span><div class="bar dry' + (has(r.dry) && r.dry > 100 ? ' over' : '') + '"><span style="width:'
+    + dw.toFixed(1) + '%"></span></div><span class="sub">5日平均 ' + pct(r.dry5) + '</span></td>'
+    + '<td class="c-to num">' + (has(r.to) ? '<span class="' + (r.to < LIQ_OKU ? 'na' : '') + '">' + Number(r.to).toFixed(1) + '億</span>' : NAH) + '</td>'
+    + '<td class="num"><b>' + yen(r.p) + '</b><br>' + sg(r.ch, 2, '%') + '</td>'
+    + '<td>' + matBd(r.mcl) + (eh ? '<br>' + eh : '') + '</td>'
+    + tbCell(r) + '</tr>';
+}
+function cmp(a, b) {
+  const k = st.sortK, va = a[k], vb = b[k];
+  const na = !has(va), nb = !has(vb);
+  if (na && nb) return 0;
+  if (na) return 1;              // 値が無い行は向きによらず最後
+  if (nb) return -1;
+  if (typeof va === 'string') return va.localeCompare(vb, 'ja') * st.sortDir;
+  return (va - vb) * st.sortDir;
+}
+function draw() {
+  document.getElementById('thead').innerHTML = COLS.map(function (c) {
+    const ar = (c.k && st.sortK === c.k) ? ' <span class="ar">' + (st.sortDir > 0 ? '▲' : '▼') + '</span>' : '';
+    return '<th class="' + (c.k ? 's ' : '') + c.cls + '"' + (c.k ? ' data-k="' + c.k + '" title="クリックで並べ替え（昇順→降順→既定の並び）"' : '')
+         + '>' + c.t + ar + '</th>';
+  }).join('');
+  cur = ROWS.filter(passes);
+  if (st.sortK) cur = cur.slice().sort(cmp);   // 見出しを押すまでは Python 側の既定の並びのまま
+  document.getElementById('tbody').innerHTML = cur.length ? cur.map(rowHtml).join('')
+    : '<tr><td colspan="' + COLS.length + '" class="empty">' + (ROWS.length
+        ? '該当なし。条件に合う銘柄がない（「リセット」で全 ' + ROWS.length + ' 件に戻せる）。'
+        : '該当なし（直近' + SH_WINDOW + '営業日にストップ高をつけた銘柄が無い）。') + '</td></tr>';
+  document.getElementById('cnt').textContent = '表示 ' + cur.length + ' / ' + ROWS.length + ' 件';
+  segs();
+}
+function seg(id, items, key) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.innerHTML = items.map(function (it) {
+    const on = st[key] === it[0];
+    return '<button type="button" data-v="' + esc(it[0]) + '" class="' + (on ? 'on' : '') + '" aria-pressed="' + on + '">'
+         + esc(it[1]) + '<b>' + it[2] + '</b></button>';
+  }).join('');
+}
+function fmtN(v) { return String(Math.round(v * 100) / 100); }
+function segs() {
+  seg('seg-stage', STAGES.map(function (s) { return [s[0], s[1], count(s[2])]; }), 'stage');
+  const ks = SH_KINDS.filter(function (k) {
+    return ROWS.some(function (r) { return r.sk === k; });
+  });
+  seg('seg-kind', [['', 'すべて', ROWS.length]].concat(ks.map(function (k) {
+    return [k, k, count(function (r) { return r.sk === k; })];
+  })), 'kind');
+  const mk = [];
+  ROWS.forEach(function (r) { if (r.mk && mk.indexOf(r.mk) < 0) mk.push(r.mk); });
+  mk.sort();
+  seg('seg-mkt', [['', 'すべて', ROWS.length]].concat(mk.map(function (m) {
+    return [m, m, count(function (r) { return r.mk === m; })];
+  })), 'mkt');
+  // トグルの見た目は「実際に効いている閾値」に合わせる（数値を入れたらトグルも入る）
+  const lm = liqMin(), em = earnMax();
+  const on = {man: st.man, noTb: st.noTb, noEarn: em !== null, liq: lm !== null};
+  document.querySelectorAll('.tg').forEach(function (e) {
+    const v = !!on[e.getAttribute('data-k')];
+    e.classList.toggle('on', v);
+    e.setAttribute('aria-pressed', String(v));
+  });
+  document.getElementById('tg-earn-n').textContent = em !== null ? fmtN(em) : EARN_DAYS;
+  document.getElementById('tg-liq-n').textContent = lm !== null ? fmtN(lm) : LIQ_OKU;
+}
+function kpis() {
+  const n = ROWS.length, d0 = count(STAGES[1][2]);
+  const stick = count(function (r) { return r.sk === SH_STICK; });
+  const touch = count(function (r) { return r.sk === SH_TOUCH; });
+  const unk = n - stick - touch;
+  const man = ROWS.filter(function (r) { return (r.mcl || MATERIAL_UNSET) !== MATERIAL_UNSET; });
+  const by = {};
+  man.forEach(function (r) { by[r.mcl] = (by[r.mcl] || 0) + 1; });
+  const es = ROWS.filter(function (r) { return has(r.ed) && r.ed <= EARN_DAYS; });
+  const tb = count(function (r) { return r.tbh === true; });
+  const k = [
+    ['直近' + SH_WINDOW + '営業日にS高', n, '件', 'うち きょうS高 ' + d0 + '件'],
+    ['S高の種別', stick, SH_STICK, SH_TOUCH + '（引けで戻された） ' + touch + '件' + (unk ? '・判定できない ' + unk + '件' : '')],
+    ['材料を入力済み', man.length, '件', Object.keys(by).map(function (x) { return x + ' ' + by[x]; }).join('・') || 'まだ無い'],
+    ['注意', es.length, '件が決算' + EARN_DAYS + '営業日以内',
+     (es.length ? es.map(function (r) { return r.dn || r.n; }).join('・') + ' ／ ' : '') + 'タブー該当 ' + tb + '件']];
+  document.getElementById('kpis').innerHTML = k.map(function (x) {
+    return '<div class="kpi"><div class="l">' + esc(x[0]) + '</div><div class="v">' + x[1] + '<small>' + esc(x[2])
+         + '</small></div><div class="s">' + esc(x[3]) + '</div></div>';
+  }).join('');
+}
+
+// ---- 層B: 銘柄カード（右から出るパネル。チャートで見えない情報を読む順に並べる） ----------
+function secMat(r, c) {
+  let h = '<div class="sec"><h3><span class="n">1</span>材料 <span class="hint">なぜストップ高になったか・続くか（手入力）</span></h3>';
+  const m = r.mcl || MATERIAL_UNSET, eh = earnHtml(r);
+  h += '<div>' + matBd(m) + (eh ? ' ' + eh : '') + '</div>';
+  if (c.material) h += '<div class="mat">' + esc(c.material) + '</div>';
+  else h += '<div class="unset">未入力。TDnet・株探などで材料を確認して <b>manual/' + esc(r.c)
+          + '.yaml</b> の material に書くと、ここと一覧に出る。</div>';
+  if (c.continuity || c.note) {
+    h += '<div class="kv">';
+    if (c.continuity) h += '<span>継続性</span><b>' + esc(c.continuity) + '</b>';
+    if (c.note) h += '<span>メモ</span><b>' + esc(c.note) + '</b>';
+    h += '</div>';
+  }
+  h += ref('材料の中身はJ-Quants非配信。TDnet/EDINET で確認して手入力する。「' + MATERIAL_UNSET + '」は手入力待ち。');
+  return h + '</div>';
+}
+function secChart() {
+  return '<div class="sec"><h3><span class="n">2</span>チャート <span class="hint">黄色の帯がS高日・点線がS高後の高値（日足）</span>'
+       + '<span class="tfb"><button type="button" data-tf="d">日足</button><button type="button" data-tf="w">週足</button></span></h3>'
+       + '<div id="chbox"></div></div>';
+}
+function hbar(label, n, v, mxs, col) {
+  return '<div class="hb"><span>' + label + ' ' + (n || 0) + '日</span><div class="b"><span style="width:'
+       + (has(v) ? (v / mxs * 100).toFixed(1) : 0) + '%;background:' + col + '"></span></div><span class="num">' + ku(v) + '</span></div>';
+}
+function secSupply(r, c) {
+  const vp = c.vol_profile || [], vs = c.vol_split || {}, m = c.margin || {}, ws = m.weeks || [], s = c.sector || {};
+  let h = '<div class="sec"><h3><span class="n">3</span>需給 <span class="hint">出来高は枯れたか・信用の買いは溜まっていないか</span></h3><div class="g2"><div>';
+  h += '<b>出来高（S高日=100）</b>';
+  if (vp.length) {
+    const mx = Math.max(100, Math.max.apply(null, vp.map(function (p) { return has(p.pct) ? p.pct : 0; })));
+    h += '<div class="vp">' + vp.map(function (p, i) {
+      const cls = p.sh ? 'sh' : (i === vp.length - 1 ? 'now' : '');
+      const ht = has(p.pct) ? Math.max(2, p.pct / mx * 100) : 0;
+      return '<div class="' + cls + '" style="height:' + ht.toFixed(1) + '%" title="' + esc(p.d) + ' '
+           + (has(p.pct) ? p.pct.toFixed(1) + '%' : NA) + '"></div>';
+    }).join('') + '</div><div class="vpl">' + vp.map(function (p) {
+      return '<span>' + esc(String(p.d).slice(3)) + '</span>';
+    }).join('') + '</div><div class="sub">橙＝S高日・黒＝きょう（' + pct(r.dry) + '）</div>';
   } else {
-    h += '<table><thead><tr><th>週</th><th>買残</th><th>売残</th><th>倍率</th><th>買残前週比</th></tr></thead><tbody>';
-    ws.forEach(function (w) {
-      h += '<tr><td>' + esc(w.date) + '</td><td>' + ku(w.long) + '</td><td>' + ku(w.short)
-         + '</td><td>' + nv(w.ratio, 2, '倍') + '</td><td>'
-         + (w.d_long === null || w.d_long === undefined ? '<span class="muted">' + NA + '</span>'
-            : (w.d_long >= 0 ? '↑' : '↓') + ku(Math.abs(w.d_long))) + '</td></tr>';
-    });
-    h += '</tbody></table>';
+    h += '<div class="unset">' + NA + '（S高日が日足に無い）</div>';
+  }
+  const mxs = Math.max(vs.down_avg || 0, vs.up_avg || 0, 1);
+  h += '<div style="margin-top:10px"><b>下げた日と上げた日の平均出来高</b>'
+     + hbar('下げた日', vs.down_n, vs.down_avg, mxs, 'var(--dn)') + hbar('上げた日', vs.up_n, vs.up_avg, mxs, 'var(--up)') + '</div>';
+  h += ref('棒は直近10営業日。S高日が10営業日より前なら<b>基準の100%の棒は画面に出ない</b>（基準はS高日のまま）。'
+         + '下げた日／上げた日は S高日の翌日以降を前日比の符号で分けただけの実測値で、前日比ちょうど0の日はどちらにも数えない。'
+         + '「枯れている＝買い」ではない。B群の検証を通すまで判断材料の一つとして見る。');
+  h += '</div><div><b>信用残（週次・金曜時点）</b>';
+  if (ws.length) {
+    h += '<table class="m"><thead><tr><th>週</th><th>買い残</th><th>前週比</th><th>売り残</th><th>倍率</th></tr></thead><tbody>'
+       + ws.map(function (w) {
+           return '<tr><td>' + esc(md(w.date)) + '</td><td>' + ku(w.long) + '</td><td>' + dku(w.d_long) + '</td><td>'
+                + ku(w.short) + '</td><td>' + fx(w.ratio, 2, '倍') + '</td></tr>';
+         }).join('') + '</tbody></table>';
     const last = ws[ws.length - 1];
-    h += kv('信用倍率 前週比', sv(last.d_ratio, 2, '倍'));
-    if (m.float_pct !== null && m.float_pct !== undefined) {
-      h += kv('買残÷浮動株', m.float_pct.toFixed(1) + '%'
-              + (m.float_pct >= 25 ? ' ⚠強' : m.float_pct >= 10 ? ' ⚠' : ''),
-              m.float_pct >= 10 ? 'warn' : '');
+    h += '<div class="kv"><span>信用倍率 前週比</span><b>' + sv(last.d_ratio, 2, '倍') + '</b>';
+    if (has(m.float_pct)) {
+      h += '<span>買い残÷浮動株</span><b class="' + (m.float_pct >= 10 ? 'warn' : '') + '">' + m.float_pct.toFixed(1) + '%'
+         + (m.float_pct >= 25 ? ' ⚠強' : m.float_pct >= 10 ? ' ⚠' : '') + '</b>';
     }
-  }
-  h += '<div class="ref">信用倍率＝買残÷売残。<b>日証金の貸借倍率とは別物</b>（日証金分はJ-Quants非配信）。'
-     + '買残÷浮動株は浮動株を手入力した銘柄だけ（<b>10%以上で⚠・25%以上で⚠強</b>）。'
-     + '週次データは基準日の翌週に公表されるので、当日の需給ではない。'
-     + '「前週比」は1週ちょうど前の週がある場合だけ出す（週が抜けていれば' + NA + '）。</div>';
-  return h + '</section>';
-}
-function secVolume(c) {
-  const vs = c.vol_split || {};
-  let h = '<section><h3>出来高（S高日=100）</h3><div class="vwrap"><canvas id="cVol"></canvas></div>';
-  h += kv('下落日の平均出来高', ku(vs.down_avg) + '（' + vs.down_n + '日）');
-  h += kv('反発日の平均出来高', ku(vs.up_avg) + '（' + vs.up_n + '日）');
-  h += '<div class="ref">棒は直近10営業日。S高日が10営業日より前なら<b>基準の100%バーは画面に出ない</b>'
-     + '（基準はS高日のまま）。下落日/反発日は S高日の翌日以降を前日比の符号で分けただけの実測値で、'
-     + '前日比ちょうど0の日はどちらにも数えない。'
-     + '「枯れている＝買い」ではない。B群の検証を通すまで判断材料の一つとして見る。</div>';
-  return h + '</section>';
-}
-function secSector(c) {
-  const s = c.sector || {};
-  let h = '<section><h3>セクター連動・過去の類似局面</h3>';
-  h += kv('33業種', s.name ? esc(s.name) : '<span class="muted">' + NA + '</span>');
-  h += kv('同業種で当日 +' + (s.thr || 3) + '%以上',
-          (s.hot === null || s.hot === undefined) ? '<span class="muted">' + NA + '</span>'
-          : s.hot + ' / ' + s.total + '銘柄');
-  const eps = c.episodes || [];
-  if (eps.length) {
-    h += '<table><thead><tr><th>過去のS高日</th><th>最大押し</th><th>その日</th>'
-       + '<th>最大押しから5営業日後</th></tr></thead><tbody>';
-    eps.forEach(function (e) {
-      h += '<tr><td>' + esc(e.d) + '</td><td>' + nv(e.dd, 1, '%') + '</td><td>'
-         + (e.dd_date ? esc(e.dd_date) : '<span class="muted">' + NA + '</span>') + '</td><td>'
-         + sv(e.r5, 1, '%') + '</td></tr>';
-    });
-    h += '</tbody></table>';
+    h += '</div>';
   } else {
-    h += '<div class="body muted">過去2年に完了したS高エピソードなし</div>';
+    h += '<div class="unset">' + NA + '（' + esc(m.reason || '取得不可') + '）</div>';
   }
-  h += '<div class="ref"><b>参考のみ・予測に使わない。</b>同一銘柄の過去2年のS高について、'
-     + 'S高日から20営業日以内で<b>その時点までの高値からの下押しが最も深かった値</b>と、'
-     + '<b>その日を起点にした</b>5営業日後の騰落を並べただけ。'
-     + '件数が少なく、地合いも違う。同業種の本数は自分自身を除いた母数。</div>';
-  return h + '</section>';
+  h += ref('信用倍率＝買い残÷売り残。<b>日証金の貸借倍率とは別物</b>（日証金分はJ-Quants非配信）。'
+         + '買い残÷浮動株は浮動株を手入力した銘柄だけ（<b>10%以上で⚠・25%以上で⚠強</b>）。'
+         + '週次データは基準日の翌週に公表されるので、当日の需給ではない。'
+         + '「前週比」は1週ちょうど前の週がある場合だけ出す（週が抜けていれば' + NA + '）。');
+  h += '<div class="kv"><span>33業種</span><b>' + (s.name ? esc(s.name) : NAH) + '</b>'
+     + '<span>同業種で当日 +' + (s.thr || 3) + '%以上</span><b>' + (has(s.hot) ? s.hot + ' / ' + s.total + '銘柄' : NAH) + '</b></div>';
+  h += ref('同業種の本数は全市場の同じ33業種で、自分自身を除いた母数。');
+  return h + '</div></div></div>';
+}
+function tile(l, v, cls) { return '<div><div class="l">' + l + '</div><div class="v ' + (cls || '') + '">' + v + '</div></div>'; }
+function secFunda(r, c) {
+  const f = c.funda || {}, e = c.earn || {};
+  let h = '<div class="sec"><h3><span class="n">4</span>位置と財務</h3><div class="pos">'
+        + String(c.pos || NA).split('・').filter(Boolean).map(function (x) { return '<span>' + esc(x) + '</span>'; }).join('') + '</div>';
+  h += '<div class="fg">'
+     + tile('自己資本比率', fx(f.eqar, 1, '%'), (has(f.eqar) && f.eqar <= TABOO_EQ_MAX) ? 'warn' : '')
+     + tile('営業利益率', has(f.opm) ? (f.opm * 100).toFixed(1) + '%' : NAH)
+     + tile('ROE', fx(f.roe, 1, '%'))
+     + tile('時価総額', fx(f.cap, 1, '億'))
+     + tile('増益', has(f.trend) ? esc(f.trend) : NAH)
+     + tile('直近5日安値（終値）', yen(f.stop_loss))
+     + tile('代金(20日平均)', fx(r.to, 1, '億'))
+     + tile('出来高倍(20日平均比)', fx(f.volx, 1, '倍'))
+     + '</div>';
+  h += '<div class="kv"><span>決算日</span><b>'
+     + (has(e.date) ? esc(e.date) + '（' + esc(e.src || NA) + '）' + (has(e.bdays) ? ' あと ' + e.bdays + '営業日' : '・過去の日付') : NAH) + '</b>'
+     + '<span>P.O. / MACD</span><b>' + ox(f.po) + ' / ' + ox(f.macd) + '</b>'
+     + (r.tbh === true ? '<span>タブー</span><b class="warn">' + esc(c.taboo || r.tb) + '</b>' : '')
+     + '</div>';
+  h += ref('P.O.＝株価＞5日線＞25日線＞75日線＞200日線の並び、MACD＝MACD がシグナルより上（○／×）。どちらも事実の表示で、判定ではない。'
+         + '決算日は手入力（manual の earnings_date）が主。API は翌営業日発表分しか返さない。');
+  return h + '</div>';
+}
+function secEp(r, c) {
+  const e = c.episodes || [];
+  let h = '<div class="sec"><h3><span class="n">5</span>この銘柄の過去のS高 <span class="hint">参考のみ・予測に使わない</span></h3>';
+  if (!e.length) h += '<div class="sub">過去2年に完了したS高エピソードなし</div>';
+  else h += '<table class="m"><thead><tr><th>S高日</th><th>その後の最大の押し</th><th>最大の押しから5営業日後</th></tr></thead><tbody>'
+          + e.map(function (x) { return '<tr><td>' + esc(x.d) + '</td><td>' + fx(x.dd, 1, '%') + '</td><td>' + sg(x.r5, 1, '%') + '</td></tr>'; }).join('')
+          + '</tbody></table>';
+  h += ref('<b>参考のみ・予測に使わない。</b>同一銘柄の過去2年のS高について、S高日から20営業日以内で'
+         + '<b>その時点までの高値からの下押しが最も深かった値</b>と、<b>その日を起点にした</b>5営業日後の騰落を並べただけ。'
+         + '件数が少なく、地合いも違う。');
+  return h + '</div>';
 }
 // ---- P3: 判断ログ ----------------------------------------------------------
 function pnlHtml(o, action) {
@@ -1355,30 +2003,29 @@ function decRows(list) {
          + '</td><td>' + esc(d.reason) + '</td><td>' + pnlHtml(d.outcome, d.action) + '</td></tr>';
   }).join('');
 }
+function decTable(list) {
+  return '<table class="m dl"><thead><tr><th>判断日</th><th>コード</th><th>判断</th><th>理由</th><th>'
+       + DECISION_HOLD + '営業日後</th></tr></thead><tbody>' + decRows(list) + '</tbody></table>';
+}
 function secDecision(code, disp) {
   const mine = DECISIONS.filter(function (d) { return d.code === disp; });
-  let h = '<section><h3>判断ログ</h3>';
-  h += '<div class="kv"><span>判断</span><b>'
-     + '<label><input type="radio" name="dact" value="buy" checked> 買う</label> '
-     + '<label><input type="radio" name="dact" value="skip"> 見送り</label></b></div>';
-  h += '<div style="margin:6px 0"><input type="text" id="d-reason" placeholder="理由（例: 25MA到達＋枯れ比18%で反発）" style="width:100%"></div>';
-  h += '<div style="margin:6px 0"><label>判断日 <input type="date" id="d-date" value="' + esc(TARGET) + '" style="width:130px"></label> '
-     + '<label>建値 <input type="number" id="d-price" step="1" style="width:90px"></label> '
-     + '<button type="button" id="d-copy" data-code="' + esc(disp) + '">JSON行をコピー</button> '
-     + '<span id="d-msg" class="muted"></span></div>';
-  if (mine.length) {
-    h += '<table><thead><tr><th>判断日</th><th>コード</th><th>判断</th><th>理由</th><th>'
-       + DECISION_HOLD + '営業日後</th></tr></thead><tbody>' + decRows(mine) + '</tbody></table>';
-  } else {
-    h += '<div class="body muted">この銘柄の記録はまだ無い</div>';
-  }
-  h += '<div class="ref"><b>貼り方</b>: GitHub 上で <code>docs/data/decisions.json</code> を開き、'
-     + '<code>"decisions": [</code> の<b>直後</b>にコピーした1行を貼る（既に行があるなら、'
-     + '貼った行の<b>末尾にカンマ</b>を足す）。Pages から直接は書き込めないのでこの手順になる。'
-     + '次回の実行で' + DECISION_HOLD + '営業日後の終値と突き合わせて損益が入る。'
-     + '判断日は既定でデータ基準日（' + esc(TARGET) + '）。建値を空にすると判断日の終値を建値とみなす。'
-     + '<b>JSONが壊れていると判断ログは丸ごと空になる</b>ので、貼ったあと画面に出るか確認すること。</div>';
-  return h + '</section>';
+  let h = '<div class="sec log"><h3><span class="n">6</span>判断を記録する <span class="hint">買う／見送りを自分で記録し、'
+        + DECISION_HOLD + '営業日後の終値と自動で突き合わせる（判断ログ）</span></h3>';
+  h += '<div><label><input type="radio" name="dact" value="buy" checked> 買う</label> '
+     + '<label><input type="radio" name="dact" value="skip"> 見送り</label></div>';
+  h += '<input type="text" id="d-reason" placeholder="理由（例: 25MA到達＋枯れ比18%で反発）">';
+  h += '<div class="filt"><label>判断日 <input type="date" id="d-date" value="' + esc(TARGET) + '"></label>'
+     + '<label>建値 <input type="number" id="d-price" step="1" placeholder="空なら終値"></label>'
+     + '<button type="button" class="ib" id="d-copy" data-code="' + esc(disp) + '">JSON行をコピー</button></div>'
+     + '<code id="d-msg"></code>';
+  h += mine.length ? decTable(mine) : '<div class="sub" style="margin-top:8px">この銘柄の記録はまだ無い</div>';
+  h += ref('<b>貼り方</b>: GitHub 上で <code>docs/data/decisions.json</code> を開き、'
+         + '<code>"decisions": [</code> の<b>直後</b>にコピーした1行を貼る（既に行があるなら、'
+         + '貼った行の<b>末尾にカンマ</b>を足す）。Pages から直接は書き込めないのでこの手順になる。'
+         + '次回の実行で' + DECISION_HOLD + '営業日後の終値と突き合わせて損益が入る。'
+         + '判断日は既定でデータ基準日（' + esc(TARGET) + '）。建値を空にすると判断日の終値を建値とみなす。'
+         + '<b>JSONが壊れていると判断ログは丸ごと空になる</b>ので、貼ったあと画面に出るか確認すること。');
+  return h + '</div>';
 }
 function wireDecision() {
   const btn = document.getElementById('d-copy');
@@ -1403,148 +2050,167 @@ function wireDecision() {
   };
 }
 
+function stepTile(l, v, s) { return '<div class="step"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="s">' + s + '</div></div>'; }
 function renderCard(code) {
-  const el = document.getElementById('card');
-  if (!el) return;
-  if (vchart) { vchart.destroy(); vchart = null; }
-  const d = DATA[code], c = d && d.card;
-  if (!c || !Object.keys(c).length) { el.innerHTML = ''; return; }
-  el.innerHTML = secMaterial(c) + secPosition(c) + secMargin(c) + secVolume(c) + secSector(c)
-               + secDecision(code, d.code);
+  const dw = document.getElementById('dw'), r = row(code);
+  if (!r) { dw.innerHTML = ''; return; }
+  const c = (DATA[code] && DATA[code].card) || {};
+  dw.innerHTML = '<div class="dh"><div><h2 title="' + esc(r.n) + '">' + esc(r.dn || r.n) + '</h2><span class="sub">' + esc(r.c) + ' ・ ' + esc(r.mk)
+    + (r.sec ? ' ・ ' + esc(r.sec) : '') + '</span></div><div class="sp"></div><div style="text-align:right"><div class="px">' + yen(r.p) + '</div>'
+    + sg(r.ch, 2, '%') + '</div><div class="dbt"><button type="button" class="ib" id="d-prev" title="前の銘柄（←）">←</button>'
+    + '<button type="button" class="ib" id="d-next" title="次の銘柄（→）">→</button>'
+    + '<button type="button" class="ib" id="d-x" title="閉じる（Esc）">閉じる ✕</button></div></div>'
+    + '<div class="steps">'
+    + stepTile('ストップ高', has(r.sh) ? esc(md(r.sh)) : NAH, kindBd(r.sk) + ' ' + esc(stageText(r)))
+    + stepTile('S高後の高値', yen(r.pk), has(r.pkd) ? esc(md(r.pkd)) : '')
+    + stepTile('いま（高値から）', fx(r.dd, 1, '%'), yen(r.p) + (has(r.dp) ? ' ・ ' + r.dp + '日経過' : ''))
+    + stepTile('出来高（S高日比）', fx(r.dry, 1, '%'), '5日平均 ' + fx(r.dry5, 1, '%'))
+    + '</div>'
+    + secMat(r, c) + secChart() + secSupply(r, c) + secFunda(r, c) + secEp(r, c) + secDecision(code, r.c);
   wireDecision();
-  const vp = c.vol_profile || [];
-  const cv = document.getElementById('cVol');
-  if (cv && vp.length) {
-    vchart = new Chart(cv, {type: 'bar', data: {labels: vp.map(function (p) { return p.d; }),
-      datasets: [{label: 'S高日=100', data: vp.map(function (p) { return p.pct; }),
-        backgroundColor: vp.map(function (p) { return p.sh ? '#f0a020' : '#39506b'; })}]},
-      options: {responsive: true, maintainAspectRatio: false,
-        plugins: {legend: {display: false}},
-        scales: {x: {grid: {color: '#222'}, ticks: {color: '#8b949e', font: {size: 9}, maxTicksLimit: 10}},
-                 y: {grid: {color: '#222'}, ticks: {color: '#8b949e', font: {size: 9}}}}}});
-  }
+  document.getElementById('d-x').onclick = closeRow;
+  document.getElementById('d-prev').onclick = function () { stepRow(-1); };
+  document.getElementById('d-next').onclick = function () { stepRow(1); };
+  dw.querySelectorAll('.tfb button').forEach(function (b) {
+    b.onclick = function () { st.tf = b.getAttribute('data-tf'); drawCharts(code, st.tf, r.pk); };
+  });
 }
-function openRow(code) { showChart(code); renderCard(code); }
+function openRow(code) {
+  if (!row(code)) return;
+  st.sel = code; st.tf = 'd';
+  renderCard(code);
+  const dw = document.getElementById('dw');
+  dw.classList.add('on'); dw.setAttribute('aria-hidden', 'false');
+  document.getElementById('ov').classList.add('on');
+  dw.scrollTop = 0;
+  drawCharts(code, st.tf, row(code).pk);
+  document.querySelectorAll('#tbody tr[data-rc]').forEach(function (tr) {
+    tr.classList.toggle('sel', tr.getAttribute('data-rc') === code);
+  });
+}
+function closeRow() {
+  const dw = document.getElementById('dw');
+  dw.classList.remove('on'); dw.setAttribute('aria-hidden', 'true');
+  document.getElementById('ov').classList.remove('on');
+}
+function stepRow(dlt) {
+  let i = -1;
+  for (let k = 0; k < cur.length; k++) if (cur[k].rc === st.sel) { i = k; break; }
+  if (i < 0) return;
+  const j = i + dlt;
+  if (j >= 0 && j < cur.length) openRow(cur[j].rc);
+}
 
-function val(id) { const e = document.getElementById(id); return e ? e.value.trim() : ''; }
-function num(id) { const v = val(id); return v === '' ? null : parseFloat(v); }
-function passes(r) {
-  const mkt = val('f-mkt');
-  if (mkt && r.mk !== mkt) return false;
-  const sk = val('f-sk');
-  if (sk && r.sk !== sk) return false;
-  const ddmin = num('f-ddmin'), ddmax = num('f-ddmax');
-  if (ddmin !== null || ddmax !== null) {
-    if (r.dd === null || r.dd === undefined) return false;
-    if (ddmin !== null && r.dd < ddmin) return false;
-    if (ddmax !== null && r.dd > ddmax) return false;
-  }
-  const dry = num('f-dry');
-  if (dry !== null) { if (r.dry === null || r.dry === undefined || r.dry > dry) return false; }
-  const to = num('f-to');
-  if (to !== null) { if (r.to === null || r.to === undefined || r.to < to) return false; }
-  const mcl = val('f-mcl');
-  if (mcl && r.mcl !== mcl) return false;
-  const eb = document.getElementById('f-earn');
-  if (eb && eb.checked) {
-    const d = num('f-earnd');
-    if (d !== null && r.ed !== null && r.ed !== undefined && r.ed <= d) return false;
-  }
-  const q = val('f-q').toLowerCase();
-  if (q && (String(r.c) + ' ' + r.n + ' ' + (r.sec || '')).toLowerCase().indexOf(q) < 0) return false;
-  return true;
-}
-function draw() {
-  const th = COLS.map(function (col) {
-    const ar = (col.k === sortKey) ? ' <span class="ar">' + (sortDir < 0 ? '▼' : '▲') + '</span>' : '';
-    return '<th data-k="' + col.k + '">' + col.t + ar + '</th>';
+(function init() {
+  const ms = [];
+  ROWS.forEach(function (r) { const m = r.mcl || MATERIAL_UNSET; if (ms.indexOf(m) < 0) ms.push(m); });
+  ms.sort();
+  document.getElementById('f-mcl').innerHTML = '<option value="">すべて</option>' + ms.map(function (m) {
+    return '<option value="' + esc(m) + '">' + esc(m === MATERIAL_UNSET ? '未入力' : m) + '</option>';
   }).join('');
-  document.getElementById('thead').innerHTML = th;
-  COLS.forEach(function (col) {
-    const el = document.querySelector('th[data-k="' + col.k + '"]');
-    if (el) el.onclick = function () {
-      if (userSorted && sortKey === col.k) { sortDir = -sortDir; }
-      else { sortKey = col.k; sortDir = col.num ? 1 : -1; }
-      userSorted = true;
+  document.getElementById('tbody').addEventListener('click', function (e) {
+    const tr = e.target.closest('tr[data-rc]');
+    if (tr) openRow(tr.getAttribute('data-rc'));
+  });
+  document.getElementById('thead').addEventListener('click', function (e) {
+    const th = e.target.closest('th.s');
+    if (!th) return;
+    const k = th.getAttribute('data-k');
+    if (st.sortK === k) {
+      if (st.sortDir === 1) st.sortDir = -1; else { st.sortK = null; st.sortDir = 1; }
+    } else { st.sortK = k; st.sortDir = 1; }
+    draw();
+  });
+  [['seg-stage', 'stage'], ['seg-kind', 'kind'], ['seg-mkt', 'mkt']].forEach(function (p) {
+    document.getElementById(p[0]).addEventListener('click', function (e) {
+      const b = e.target.closest('button');
+      if (!b) return;
+      st[p[1]] = b.getAttribute('data-v');
+      draw();
+    });
+  });
+  document.querySelectorAll('.tg').forEach(function (e) {
+    const k = e.getAttribute('data-k');
+    const flip = function () {
+      if (k === 'liq' || k === 'noEarn') {
+        const id = (k === 'liq') ? 'f-to' : 'f-earnd';
+        const active = (k === 'liq') ? liqMin() !== null : earnMax() !== null;
+        if (active) { st[k] = false; document.getElementById(id).value = ''; }   // 入っているなら外す（数値も消す）
+        else st[k] = true;
+      } else st[k] = !st[k];
       draw();
     };
-  });
-  const rows = userSorted ? ROWS.filter(passes).sort(cmp) : ROWS.filter(passes);
-  document.getElementById('tbody').innerHTML = rows.length
-    ? rows.map(function (r) {
-        return '<tr class="' + (r.sh === TARGET ? 'today' : '') + '" onclick="openRow(\'' + r.rc + '\')">'
-             + COLS.map(function (col) { return cellHtml(col, r); }).join('') + '</tr>';
-      }).join('')
-    : '<tr><td colspan="' + COLS.length + '">該当なし（フィルタを外すと ' + ROWS.length + ' 件）</td></tr>';
-  document.getElementById('fcount').textContent = '表示 ' + rows.length + ' / ' + ROWS.length + ' 件';
-}
-function fillSelect(id, values, allLabel) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.innerHTML = '<option value="">' + allLabel + '</option>'
-    + values.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
-}
-(function init() {
-  const mkts = [], mcls = [];
-  ROWS.forEach(function (r) {
-    if (r.mk && mkts.indexOf(r.mk) < 0) mkts.push(r.mk);
-    const m = r.mcl || MATERIAL_UNSET;
-    if (mcls.indexOf(m) < 0) mcls.push(m);
-  });
-  mkts.sort(); mcls.sort();
-  const sks = SH_KINDS.filter(function (k) {
-    return ROWS.some(function (r) { return r.sk === k; });
-  });
-  fillSelect('f-mkt', mkts, 'すべて');
-  fillSelect('f-sk', sks, 'すべて');
-  fillSelect('f-mcl', mcls, 'すべて');
-  ['f-mkt', 'f-sk', 'f-ddmin', 'f-ddmax', 'f-dry', 'f-to', 'f-mcl', 'f-earn', 'f-earnd', 'f-q']
-    .forEach(function (id) {
-      const el = document.getElementById(id);
-      if (el) { el.addEventListener('input', draw); el.addEventListener('change', draw); }
+    e.addEventListener('click', flip);
+    e.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); flip(); }
     });
+  });
+  document.getElementById('f-q').addEventListener('input', function (e) { st.q = e.target.value.trim(); draw(); });
+  document.getElementById('f-mcl').addEventListener('change', function (e) { st.mcl = e.target.value; draw(); });
+  ['f-ddmin', 'f-ddmax', 'f-dry', 'f-to', 'f-earnd'].forEach(function (id) {
+    const el = document.getElementById(id);
+    el.addEventListener('input', draw); el.addEventListener('change', draw);
+  });
+  document.getElementById('f-reset').onclick = function () {
+    Object.assign(st, {stage: 'all', kind: '', mkt: '', mcl: '', q: '', man: false, noTb: false,
+                       noEarn: false, liq: false, sortK: null, sortDir: 1});
+    ['f-q', 'f-ddmin', 'f-ddmax', 'f-dry', 'f-to', 'f-earnd', 'f-mcl'].forEach(function (id) {
+      const el = document.getElementById(id); if (el) el.value = '';
+    });
+    draw();
+  };
+  document.getElementById('ov').onclick = closeRow;
+  document.addEventListener('keydown', function (e) {
+    if (!document.getElementById('dw').classList.contains('on')) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'Escape') closeRow();
+    else if (e.key === 'ArrowLeft') stepRow(-1);
+    else if (e.key === 'ArrowRight') stepRow(1);
+  });
+  let rz = null;
+  window.addEventListener('resize', function () {
+    if (!st.sel || !document.getElementById('dw').classList.contains('on')) return;
+    clearTimeout(rz);
+    rz = setTimeout(function () { const r = row(st.sel); drawCharts(st.sel, st.tf, r ? r.pk : null); }, 150);
+  });
   const dl = document.getElementById('declog');
   if (dl) {
     const err = DECISION_ERROR
       ? '<div class="warn" style="margin-bottom:6px">⚠ ' + esc(DECISION_ERROR) + '</div>' : '';
     dl.innerHTML = err + (DECISIONS.length
-      ? '<table><thead><tr><th>判断日</th><th>コード</th><th>判断</th><th>理由</th><th>'
-        + DECISION_HOLD + '営業日後</th></tr></thead><tbody>'
-        + decRows(DECISIONS.slice().reverse()) + '</tbody></table>'
+      ? decTable(DECISIONS.slice().reverse())
       : '<div class="muted">まだ1件も記録が無い。'
         + '行をクリックしてカードの「判断ログ」から1行コピーし、'
         + 'GitHub 上で docs/data/decisions.json に貼る。</div>');
   }
-  const rs = document.getElementById('f-reset');
-  if (rs) rs.onclick = function () {
-    ['f-ddmin', 'f-ddmax', 'f-dry', 'f-to', 'f-q'].forEach(function (id) {
-      const e = document.getElementById(id); if (e) e.value = '';
-    });
-    ['f-mkt', 'f-sk', 'f-mcl'].forEach(function (id) {
-      const e = document.getElementById(id); if (e) e.value = '';
-    });
-    const e = document.getElementById('f-earn'); if (e) e.checked = false;
-    draw();
-  };
+  kpis();
   draw();
 })();
 </script>"""
 
 
-def _json_script(obj: Any) -> str:
+def _json_script(obj: Any, compact: bool = False) -> str:
     """<script> の中に置くJSON。`</script>` でスクリプトが閉じないようエスケープする。
 
     社名はAPI由来だが、材料メモは手入力の自由記述なので実際に起こりうる。
     JSON としては \\u003c 等がそのまま元の文字に戻るので、意味は変わらない。
+    compact=True は区切りの空白を詰める（チャート系列を持つ DATA だけ。値は同じ）。
     """
-    return (json.dumps(obj, ensure_ascii=False)
+    seps = (",", ":") if compact else None
+    return (json.dumps(obj, ensure_ascii=False, separators=seps)
             .replace("<", "\\u003c").replace(">", "\\u003e")
             .replace("&", "\\u0026")
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
 def _row_payload(r: Dict[str, Any]) -> Dict[str, Any]:
-    """層Aの1行ぶん。キーは短縮名（HTMLの肥大を抑える）。"""
+    """層Aの1行ぶん。キーは短縮名（HTMLの肥大を抑える）。
+
+    先頭の20キーは 2026-09 からの既存キー（値も変えない）。
+    後ろの8キーは白カード型（2026-12-02）で足した表示用の値で、latest.json には出さない。
+    """
+    v = r.get("_view") or {}
     return {"rc": r["raw_code"], "c": r["code"], "n": r.get("name", ""),
             "mk": r.get("market", ""), "sec": r.get("sector", ""),
             "sh": r.get("sh_date"), "sk": r.get("sh_kind"), "dp": r.get("days_from_peak"),
@@ -1552,7 +2218,14 @@ def _row_payload(r: Dict[str, Any]) -> Dict[str, Any]:
             "to": r.get("turnover_oku"), "p": r.get("price"), "ch": r.get("change_pct"),
             "cap": r.get("market_cap_oku"), "ed": r.get("earn_bdays"),
             "es": r.get("earn_src"), "mcl": r.get("material_class", MATERIAL_UNSET),
-            "tb": r.get("taboo_reason", ""), "tbh": r.get("taboo_hit")}
+            "tb": r.get("taboo_reason", ""), "tbh": r.get("taboo_hit"),
+            # --- 表示用（2026-12-02） ---
+            "dn": display_name(r.get("name", "")),            # NFKC の表示名（検索は n と dn の両方）
+            "since": v.get("since"),                          # S高日から当日までの本数（当日=0）
+            "sp": v.get("sp"), "si": v.get("si"),             # ミニチャートの終値と S高日の位置
+            "edt": r.get("earn_date"),                        # 決算日（YYYY-MM-DD）
+            "pk": r.get("peak"), "pkd": r.get("peak_date"),   # S高後の高値とその日
+            "tbs": taboo_badges(r.get("taboo_reason", ""))}   # タブーの短い表示 [短い, 全文]
 
 
 def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, Any]] = None,
@@ -1569,7 +2242,8 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
     # latest.json はチャート系列を持たない（同じ内容が index.html に埋まっているため。
     # 入れると1銘柄あたり約78KB＝90銘柄で7MBになり、毎営業日そのままコミットされる）
     decisions = decisions or []
-    slim = [{k: v for k, v in r.items() if k not in ("chart", "_series")} for r in records]
+    slim = [{k: v for k, v in r.items() if k not in ("chart", "_series", "_view")}
+            for r in records]
     payload = {"generated_at": dt.datetime.now(JST).isoformat(timespec="seconds"),
                "data_date": target, "dropped": dropped, "candidates": slim,
                "decisions": decisions}
@@ -1579,15 +2253,24 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
     rows_js = _json_script([_row_payload(r) for r in records])
     dec_js = _json_script(decisions)
     dec_err_js = _json_script(dec_error or "")
-    chart_map = {r["raw_code"]: {"name": r["name"], "code": r["code"],
-                                 "chart": r.get("chart", []),
-                                 "card": r.get("card", {})} for r in records}
-    data_js = _json_script(chart_map)
-    today_sh = sum(1 for r in records if r.get("sh_date") == target)
+    # DATA はカード（不変）とチャート。チャートは build_series の出力を CHART_KEYS の順の配列に詰める
+    # （キー名を1本ごとに繰り返さないぶん小さくなる。本数は日足 CHART_POINTS・週足は全期間のまま）
+    chart_map = {}
+    for r in records:
+        ch = r.get("chart") or {}
+        chart_map[r["raw_code"]] = {
+            "name": r.get("name", ""), "code": r["code"],
+            "chart": ({"d": pack_chart(ch.get("d")), "w": pack_chart(ch.get("w"))}
+                      if isinstance(ch, dict) and ch else {}),
+            "shd": (r.get("_view") or {}).get("shd"),      # 日足チャートの中の S高日の位置
+            "card": r.get("card", {})}
+    data_js = _json_script(chart_map, compact=True)
     gate = bool(crit.get("dip_default_filter"))
     band = list(crit.get("dip_dd_band") or DEFAULT_CRITERIA["dip_dd_band"])
     dry_max = crit.get("dip_dry_max", DEFAULT_CRITERIA["dip_dry_max"])
-    # ゲートONのときは実際に入力欄へ値を入れる（注記だけONにして絞らない、をやらない）
+    earn_days = int(crit.get("earnings_skip_bdays", DEFAULT_CRITERIA["earnings_skip_bdays"]))
+    taboo_eq = crit.get("taboo_equity_ratio_max", DEFAULT_CRITERIA["taboo_equity_ratio_max"])
+    # ゲートONのときは実際に入力欄へ値を入れ、折りたたみも開いて出す（注記だけONにして絞らない、をやらない）
     v_ddmin = f' value="{band[0]:g}"' if gate else ""
     v_ddmax = f' value="{band[1]:g}"' if gate else ""
     v_dry = f' value="{dry_max:g}"' if gate else ""
@@ -1599,184 +2282,44 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
                  "<code>backtest_dip.py</code> が「+5%到達率・平均損益とも無選別ベンチ超え」を"
                  "満たすまで既定では絞らない（B群ゲート）。")
     drop_note = (f" ／ <b>解析失敗 {dropped}件</b>（APIエラー等で一覧から欠落）" if dropped else "")
-
-    html = f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ストップ高後の押し目 (wbagger-screener)</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-<style>
-body{{font-family:system-ui,'Hiragino Sans',sans-serif;margin:16px;background:#0d1117;color:#e6edf3}}
-h1{{font-size:18px}} .meta{{color:#8b949e;font-size:13px;margin-bottom:12px}}
-table{{border-collapse:collapse;width:100%;font-size:13px}}
-th,td{{border:1px solid #30363d;padding:5px 7px;text-align:left}}
-th{{background:#161b22;position:sticky;top:0;cursor:pointer;white-space:nowrap}}
-th:hover{{background:#21262d}} th .ar{{color:#58a6ff}}
-tbody tr{{cursor:pointer}} tbody tr:hover{{background:#21262d}}
-td.num{{text-align:right}} td.warn{{color:#f85149}} td.na{{color:#6e7681}}
-tr.today{{background:#13301f}}
-.dry-low{{color:#3fb950}} .earn-near{{color:#f0a020}}
-.skind{{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;white-space:nowrap}}
-.skind.k-stick{{background:#39506b;color:#cbd8e6}} .skind.k-touch{{background:#2b3440;color:#a9b4c0}}
-#card{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px;font-size:12px}}
-#card section{{border:1px solid #30363d;border-radius:6px;padding:8px 10px;background:#0d1117;min-width:0}}
-#card h3{{font-size:12px;margin:0 0 6px;color:#8b949e;font-weight:600}}
-#card .kv{{display:flex;justify-content:space-between;gap:8px;line-height:1.8;border-bottom:1px dotted #21262d}}
-#card .kv:last-child{{border-bottom:0}} #card .kv b{{font-weight:600}}
-#card .muted{{color:#6e7681}} #card .warn{{color:#f85149}} #card .good{{color:#3fb950}}
-#card .body{{white-space:pre-wrap;line-height:1.7}}
-#card table{{font-size:11px;width:100%}} #card th,#card td{{padding:2px 4px}}
-#card .ref{{color:#6e7681;font-size:11px;margin-top:6px;line-height:1.6}}
-#card .vwrap{{position:relative;height:110px}}
-#card input[type=text],#card input[type=number]{{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:4px;padding:2px 5px;font-size:12px}}
-#card button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;padding:3px 10px;border-radius:5px;cursor:pointer;font-size:12px}}
-h2{{font-size:15px;margin:22px 0 8px}}
-#declog{{font-size:12px;color:#8b949e}} #declog table{{width:auto;min-width:min(100%,700px)}}
-#declog .muted{{color:#6e7681}} #declog .warn{{color:#f85149}} #declog .good{{color:#3fb950}}
-#filters{{margin:10px 0;padding:8px 10px;border:1px solid #30363d;border-radius:8px;background:#0f141b;font-size:12px;color:#8b949e}}
-#filters label{{margin-right:14px;display:inline-block;line-height:2}}
-#filters input,#filters select{{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:4px;padding:2px 5px;font-size:12px}}
-#filters input[type=number]{{width:62px}} #filters input[type=text]{{width:130px}}
-#fcount{{color:#e6edf3}}
-.note{{color:#8b949e;font-size:12px;margin-top:14px;line-height:1.7}}
-.note b{{color:#e6edf3}} .note code{{color:#58a6ff}}
-#panel{{display:none;margin:16px 0;padding:12px;border:1px solid #30363d;border-radius:8px;background:#0f141b}}
-#panel h2{{font-size:15px;margin:.2em 0 .6em}}
-#tfbtns{{margin-bottom:8px}}
-#tfbtns button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;padding:4px 14px;margin-right:6px;border-radius:6px;cursor:pointer;font-size:12px}}
-.cwrap{{position:relative;height:220px;margin-bottom:10px}}
-.cwrap.small{{height:140px}}
-.close{{float:right;color:#8b949e;cursor:pointer}}
-</style></head><body>
-<h1>ストップ高後の押し目 — 東証グロース＋スタンダード</h1>
-<div class="meta">データ基準日: {target} ／ 生成: {dt.datetime.now(JST).strftime('%Y-%m-%d %H:%M')} JST
- ／ 母集団: 直近{crit.get('sh_window', 20)}営業日にS高 <b>{len(records)}</b>件（うち当日S高 {today_sh}件）{drop_note}
- ／ 行クリックでチャート表示</div>
-
-<div id="panel">
-  <span class="close" onclick="document.getElementById('panel').style.display='none'">閉じる ✕</span>
-  <h2 id="ptitle"></h2>
-  <div id="card"></div>
-  <div id="tfbtns"><button id="btf-d" onclick="setTf('d')">日足</button><button id="btf-w" onclick="setTf('w')">週足</button></div>
-  <div class="cwrap"><canvas id="cPrice"></canvas></div>
-  <div class="cwrap small"><canvas id="cMacd"></canvas></div>
-  <div class="cwrap small"><canvas id="cRci"></canvas></div>
-</div>
-
-<div id="filters">
-  <label>市場 <select id="f-mkt"></select></label>
-  <label>S高種別 <select id="f-sk"></select></label>
-  <label>高値からの下落率 <input type="number" id="f-ddmin" step="1" placeholder="下限"{v_ddmin}> 〜 <input type="number" id="f-ddmax" step="1" placeholder="上限"{v_ddmax}> %</label>
-  <label>枯れ比 ≤ <input type="number" id="f-dry" step="5" placeholder="%"{v_dry}></label>
-  <label>代金 ≥ <input type="number" id="f-to" step="0.5" placeholder="億"></label>
-  <label>材料分類 <select id="f-mcl"></select></label>
-  <label><input type="checkbox" id="f-earn"> 決算まで <input type="number" id="f-earnd" value="{int(crit.get('earnings_skip_bdays', 5))}" step="1"> 営業日以内を隠す</label>
-  <label>検索 <input type="text" id="f-q" placeholder="コード/銘柄"></label>
-  <label><button type="button" id="f-reset">リセット</button></label>
-  <span id="fcount"></span>
-</div>
-
-<table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table>
-
-<h2 id="declog-h">判断ログ（買う／見送りの記録と {DECISION_HOLD}営業日後の実績）</h2>
-<div id="declog"></div>
-
-<div class="note">
-<b>読み方</b>：この表は「買うべき銘柄」を選んだものではない。直近{crit.get('sh_window', 20)}営業日にストップ高をつけた銘柄を全部並べ、
-<b>S高からの日数・高値からの下落率・出来高枯れ比</b>で押し目の段階を本人が読み取るためのもの。合成スコア・総合判定は置かない。<br>
-<b>出来高枯れ比</b> = 当日出来高 ÷ S高日出来高（%）。5日平均版は 直近5日平均 ÷ S高日。分母0は「{NA}」。
-<b>高値からの日数</b> = S高日以降の最高値を最後に付けた日から当日までの営業日数（0=当日が最高値）。
-<b>代金</b> = 20日平均売買代金(億円, 当日を含む直近20本の AdjC×AdjVo 平均)。<br>
-<b>S高種別</b> = S高日の終値が当日高値と同値なら「{SH_STICK}」、下回れば「{SH_TOUCH}」（生値の H/C で判定）。
-<code>UL</code> は上限に<b>触れた</b>フラグで、引けまで買われ続けたことを意味しない。
-どちらが有利かは<b>未検証</b>なので、並び順・抽出条件には使っていない【推測】。<br>
-<b>決算まで</b> = 手入力 <code>manual/&lt;code&gt;.yaml</code> の <code>earnings_date</code> が主。
-<code>/equities/earnings-calendar</code> は<b>翌営業日発表分しか返さない限定フィード</b>（date/from/to/code を無視する・実測）なので、
-<b>空欄は「発表予定なし」を意味しない</b>。営業日数は土日のみ考慮で祝日未対応（多めに出る）。<br>
-{gate_note}
-本体 kabu-monitor では「直近で最も上げた順」に並べた指標がのちに逆相関と判明した例（M2≥95 で -2.21%）があり、
-<b>枯れ比・下落率にも同じ罠がありうる【推測】</b>。検証を通すまでは表示のみで、抽出条件・並び順の根拠には使わない。<br>
-<b>行をクリック</b>すると、チャートの上に銘柄カードが開く。カードにはチャートで見えない情報だけを置いた
-（材料・材料分類・継続性＝手入力／決算日／信用買残3週と信用倍率／買残÷浮動株／S高日=100の出来高推移／
-下落日と反発日の平均出来高／位置要約／同業種の当日上昇本数／過去2年のS高エピソード）。
-<b>信用倍率＝買残÷売残で、日証金の貸借倍率とは別物</b>（日証金分はJ-Quants非配信）。<br>
-「{NA}」はデータ取得不可・算出不能、「{MATERIAL_UNSET}」は手入力待ち。材料の中身はJ-Quants非配信のためTDnet/EDINETで確認すること。<br>
-<b>判断ログ</b>は自分で書いた記録で、システムの推奨ではない。{DECISION_HOLD}営業日後の終値との差を機械的に出すだけで、
-「当たり/外れ」の判定でも次の売買の根拠でもない。件数が貯まるまでは方向すら読めない【推測】。<br>
-本表は手法に基づく機械的抽出であり投資助言ではない。最終判断は自己責任。
-</div>
-
-<script>
-const DATA = {data_js};
-const ROWS = {rows_js};
-const TARGET = "{target}";
-const MATERIAL_UNSET = "{MATERIAL_UNSET}";
-const SH_STICK = "{SH_STICK}";
-const SH_KINDS = {_json_script(SH_KINDS)};
-const NA = "{NA}";
-const DECISIONS = {dec_js};
-const DECISION_HOLD = {DECISION_HOLD};
-const DECISION_ERROR = {dec_err_js};
-let charts = [];
-function mk(id, cfg) {{
-  const el = document.getElementById(id);
-  return new Chart(el, cfg);
-}}
-function line(label, key, rows, color, opt) {{
-  return Object.assign({{type:'line', label, data: rows.map(r=>r[key]), borderColor: color,
-    borderWidth: 1.4, pointRadius: 0, tension: .15, spanGaps: true}}, opt||{{}});
-}}
-let curCode = null, curTf = 'd';
-function updateTfBtns() {{
-  ['d','w'].forEach(t=>{{ const b=document.getElementById('btf-'+t);
-    if(b) b.style.background = (t===curTf ? '#1f6feb' : '#21262d'); }});
-}}
-function setTf(tf) {{ if(curCode) showChart(curCode, tf); }}
-function showChart(code, tf) {{
-  const d = DATA[code];
-  curCode = code; curTf = (tf || 'd'); updateTfBtns();
-  charts.forEach(c=>c.destroy()); charts = [];
-  const panel = document.getElementById('panel'); panel.style.display = 'block';
-  panel.scrollIntoView({{behavior:'smooth',block:'start'}});
-  const series = (d && d.chart) ? d.chart[curTf] : null;
-  if (!d || !series || !series.length) {{
-    document.getElementById('ptitle').textContent =
-      (d ? d.code + ' ' + d.name : code) + ' — チャートデータ不足（新規上場等）';
-    return;
-  }}
-  const rows = series, labels = rows.map(r=>r.d);
-  const tfName = (curTf==='w' ? '週足' : '日足');
-  const lastC = rows[rows.length-1].c, lastD = rows[rows.length-1].d;
-  document.getElementById('ptitle').textContent =
-    d.code + ' ' + d.name + '　[' + tfName + ']　終値 ¥' + lastC + '（' + lastD + '）';
-  const grid = {{color:'#222',drawTicks:false}}, tick={{color:'#8b949e',maxTicksLimit:8,font:{{size:9}}}};
-  const up='#3fb950', dn='#f85149';
-  const wick={{type:'bar',label:'wick',data:rows.map(r=>(r.l!=null&&r.h!=null)?[r.l,r.h]:null),
-    backgroundColor:'#6e7681',barPercentage:0.12,categoryPercentage:0.9,order:3}};
-  const body={{type:'bar',label:'ローソク',data:rows.map(r=>(r.o!=null&&r.c!=null)?[Math.min(r.o,r.c),Math.max(r.o,r.c)]:null),
-    backgroundColor:rows.map(r=>(r.c!=null&&r.o!=null&&r.c>=r.o)?up:dn),barPercentage:0.55,categoryPercentage:0.9,order:2}};
-  charts.push(mk('cPrice', {{type:'bar', data:{{labels, datasets:[wick, body,
-      line('MA5','ma5',rows,'#f0a020',{{order:1}}), line('MA25','ma25',rows,'#58a6ff',{{order:1}}),
-      line('MA75','ma75',rows,'#d2a8ff',{{order:1}})]}},
-    options:{{responsive:true,maintainAspectRatio:false,interaction:{{intersect:false,mode:'index'}},
-      plugins:{{legend:{{labels:{{color:'#8b949e',boxWidth:10,font:{{size:10}},filter:(it)=>it.text!=='wick'}}}}}},
-      scales:{{x:{{grid,ticks:tick}},y:{{beginAtZero:false,grid,ticks:{{color:'#8b949e',font:{{size:9}}}}}}}}}}}}));
-  charts.push(mk('cMacd', {{type:'bar', data:{{labels, datasets:[
-      Object.assign({{type:'bar',label:'Hist',data:rows.map(r=>r.hist),backgroundColor:'#39506b'}}),
-      line('MACD','macd',rows,'#f0a020'), line('Signal','sig',rows,'#f85149')]}},
-    options:{{responsive:true,maintainAspectRatio:false,
-      plugins:{{legend:{{labels:{{color:'#8b949e',boxWidth:10,font:{{size:10}}}}}}}},
-      scales:{{x:{{grid,ticks:tick}},y:{{grid,ticks:{{color:'#8b949e',font:{{size:9}}}}}}}}}}}}));
-  charts.push(mk('cRci', {{type:'line', data:{{labels, datasets:[
-      line('RCI9','rci9',rows,'#f0a020'), line('RCI26','rci26',rows,'#58a6ff')]}},
-    options:{{responsive:true,maintainAspectRatio:false,
-      plugins:{{legend:{{labels:{{color:'#8b949e',boxWidth:10,font:{{size:10}}}}}}}},
-      scales:{{x:{{grid,ticks:tick}},y:{{min:-100,max:100,grid,
-        ticks:{{color:'#8b949e',font:{{size:9}},stepSize:50}}}}}}}}}}));
-  document.getElementById('panel').scrollIntoView({{behavior:'smooth',block:'start'}});
-}}
-</script>
-""" + _TABLE_JS + """
-</body></html>"""
+    tokens = {
+        "TARGET": target, "GENERATED": dt.datetime.now(JST).strftime("%Y-%m-%d %H:%M"),
+        "DROP_NOTE": drop_note, "SH_WINDOW": str(crit.get("sh_window", 20)),
+        "EARN_DAYS": str(earn_days), "LIQ_OKU": f"{LIQ_OKU_DEFAULT:g}", "TABOO_EQ": f"{taboo_eq:g}",
+        "DETAILS_OPEN": " open" if gate else "",
+        "V_DDMIN": v_ddmin, "V_DDMAX": v_ddmax, "V_DRY": v_dry,
+        "GATE_NOTE": gate_note, "GATE_ON_BOX": ("<br>" + gate_note) if gate else "",
+        "SPARK_BEFORE": str(SPARK_BEFORE), "DECISION_HOLD": str(DECISION_HOLD),
+        "NA": NA, "MATERIAL_UNSET": MATERIAL_UNSET, "SH_STICK": SH_STICK, "SH_TOUCH": SH_TOUCH,
+    }
+    head = _PAGE_HEAD
+    for k, v in tokens.items():
+        head = head.replace(f"@@{k}@@", v)
+    left = re.findall(r"@@[A-Z_]+@@", head)
+    if left:
+        raise ValueError(f"テンプレの置き換え漏れ: {sorted(set(left))}")
+    mat_class = dict(zip(MATERIAL_CLASSES, ["m-up", "m-deal", "m-theme", "m-unk"]))
+    consts = (
+        f"const DATA = {data_js};\n"
+        f"const ROWS = {rows_js};\n"
+        f"const TARGET = {_json_script(target)};\n"
+        f"const MATERIAL_UNSET = {_json_script(MATERIAL_UNSET)};\n"
+        f"const SH_STICK = {_json_script(SH_STICK)};\n"
+        f"const SH_TOUCH = {_json_script(SH_TOUCH)};\n"
+        f"const SH_KINDS = {_json_script(SH_KINDS)};\n"
+        f"const NA = {_json_script(NA)};\n"
+        f"const DECISIONS = {dec_js};\n"
+        f"const DECISION_HOLD = {DECISION_HOLD};\n"
+        f"const DECISION_ERROR = {dec_err_js};\n"
+        f"const CHART_KEYS = {_json_script(CHART_KEYS)};\n"
+        f"const MAT_CLASS = {_json_script(mat_class)};\n"
+        f"const SH_WINDOW = {int(crit.get('sh_window', 20))};\n"
+        f"const EARN_DAYS = {earn_days};\n"
+        f"const LIQ_OKU = {LIQ_OKU_DEFAULT:g};\n"
+        f"const TABOO_EQ_MAX = {float(taboo_eq):g};\n"
+    )
+    html = (head + "<script>\n" + consts + "</script>\n" + _CHART_JS + "\n" + _TABLE_JS
+            + "\n</body></html>\n")
     with open(os.path.join(docs, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
     print(f"[ok] 出力完了: {os.path.join(docs, 'index.html')}, "
