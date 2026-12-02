@@ -15,7 +15,8 @@ wbagger-screener : J-Quants API v2 ベースの「ストップ高後の押し目
 J-Quants v2 列名(実測): bars/daily(C,O,H,L,UL,LL,Vo,Va,MktCap,AdjO,AdjH,AdjL,AdjC,AdjVo) /
   master(CoName,MktNm,S33,S33Nm,S17,S17Nm) /
   fins/summary(CurPerType,DiscDate,Sales,OP,NP,Eq,EqAR,CFO,FOP,ShOutFY,TrShFY) /
-  markets/margin-interest(Date,Code,IssType,LongVol,ShrtVol,LongStdVol,ShrtStdVol,LongNegVol,ShrtNegVol)
+  markets/margin-interest(PubDate,Date,Code,IssType,LongVol,ShrtVol,LongStdVol,ShrtStdVol,LongNegVol,ShrtNegVol。
+    2026-09-28 から日次の行。Date は申込日、PubDate は翌営業日)
 投資助言ではない。最終判断は自己責任。
 """
 
@@ -503,50 +504,117 @@ def days_to_earnings(edate: Any, today: dt.date) -> Optional[int]:
 # ----------------------------------------------------------------------
 # 層B（銘柄カード）— チャートで見えない情報
 # ----------------------------------------------------------------------
-def parse_margin(rows: List[Dict[str, Any]], weeks: int = 3) -> List[Dict[str, Any]]:
-    """信用取引週末残高(週次)の直近 weeks 週。Date は金曜。
-
-    信用倍率 = LongVol ÷ ShrtVol。**日証金の貸借倍率とは別物**（あちらは非配信）。
-    ShrtVol が 0 / 欠損の週は倍率だけ None にして、週そのものは残す
-    （「売残ゼロ」は消してよい情報ではないため）。
-    同一 Date に IssType 違いの行が来た場合は最後の1行を採る。
-    """
+def _margin_by_date(rows: Optional[List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
+    """Date（申込日）→ 行。同一 Date に IssType 違いの行が来た場合は最後の1行を採る。
+    日付として読めない行は捨てる（週に割り振れないため）。"""
     by_date: Dict[str, Dict[str, Any]] = {}
     for r in rows or []:
         d = str(r.get("Date") or "").strip()
-        if d:
-            by_date[d] = r
-    out: List[Dict[str, Any]] = []
-    for d in sorted(by_date)[-max(1, weeks):]:
-        r = by_date[d]
-        lv, sv = fnum(r.get("LongVol")), fnum(r.get("ShrtVol"))
-        neg = fnum(r.get("LongNegVol"))
-        out.append({"date": d, "long": lv, "short": sv,
-                    "ratio": (lv / sv) if (lv is not None and sv) else None,
-                    "std_ratio": ((fnum(r.get("LongStdVol")) / fnum(r.get("ShrtStdVol")))
-                                  if (fnum(r.get("LongStdVol")) is not None
-                                      and fnum(r.get("ShrtStdVol"))) else None),
-                    "neg_pct": (neg / lv * 100) if (neg is not None and lv) else None,
-                    "d_long": None, "d_ratio": None})
-    for i in range(1, len(out)):
-        prev_w, cur = out[i - 1], out[i]
-        # 週が抜けていたら「前週比」と呼べないので出さない（黙って2週分を前週比にしない）
         try:
-            gap = (dt.date.fromisoformat(cur["date"]) - dt.date.fromisoformat(prev_w["date"])).days
+            dt.date.fromisoformat(d)
         except ValueError:
             continue
-        if gap != 7:
+        by_date[d] = r
+    return by_date
+
+
+def _week_monday(d: str) -> dt.date:
+    """月曜始まりの週の月曜。"""
+    x = dt.date.fromisoformat(d)
+    return x - dt.timedelta(days=x.weekday())
+
+
+def _margin_row(d: str, r: Dict[str, Any]) -> Dict[str, Any]:
+    lv, sv = fnum(r.get("LongVol")), fnum(r.get("ShrtVol"))
+    neg = fnum(r.get("LongNegVol"))
+    return {"date": d, "long": lv, "short": sv,
+            "ratio": (lv / sv) if (lv is not None and sv) else None,
+            "std_ratio": ((fnum(r.get("LongStdVol")) / fnum(r.get("ShrtStdVol")))
+                          if (fnum(r.get("LongStdVol")) is not None
+                              and fnum(r.get("ShrtStdVol"))) else None),
+            "neg_pct": (neg / lv * 100) if (neg is not None and lv) else None,
+            "d_long": None, "d_ratio": None}
+
+
+def parse_margin(rows: List[Dict[str, Any]], weeks: int = 3,
+                 target: Optional[str] = None) -> List[Dict[str, Any]]:
+    """信用取引残高の「週末の行」の直近 weeks 週。
+
+    J-Quants は 2026-09-28 から日次の行（Date＝申込日・翌営業日に公表）を返す。それより前は週1行（金曜）。
+    どちらでも同じ規則で、月曜始まりの週ごとに**その週の最後の行**を週末の行とする
+    （金曜が休場ならその前の営業日。休場日の表は使わない）。
+    **基準日（target）と同じ週の行は、日付が金曜のときだけ週末の行とみなす**（週の途中の値を「週末」と呼ばない）。
+    基準日より後の週の行（fetch_margin は to=基準日 で取るので来ない）も金曜だけ。
+    target が無い・読めないときは、取得できたいちばん新しい行の日付を基準日の代わりに使う。
+    最新の行は margin_latest() が別に返す。
+
+    前週比は1つ前の週（週の月曜どうしの差がちょうど7日）の週末の行との差。週が抜けていれば None
+    （黙って2週分を前週比にしない）。表の外の週も比べる相手に使う（表の先頭の行にも前週比が出る）。
+    信用倍率 = LongVol ÷ ShrtVol。**日証金の貸借倍率とは別物**（あちらは非配信）。
+    ShrtVol が 0 / 欠損の週は倍率だけ None にして、週そのものは残す
+    （「売残ゼロ」は消してよい情報ではないため）。
+    株数は株式分割・併合があっても遡って調整されない（J-Quants の仕様）。
+    """
+    by_date = _margin_by_date(rows)
+    if not by_date:
+        return []
+    try:
+        cur_week = _week_monday(str(target))
+    except ValueError:
+        cur_week = _week_monday(max(by_date))
+    ends: List[str] = []                      # 週ごとの最後の行の日付（古い順）
+    for d in sorted(by_date):
+        if ends and _week_monday(ends[-1]) == _week_monday(d):
+            ends[-1] = d
+        else:
+            ends.append(d)
+    # 基準日の週（とそれより後の週）は、最後の行が金曜のときだけ週末とみなす
+    ends = [d for d in ends
+            if _week_monday(d) < cur_week or dt.date.fromisoformat(d).weekday() == 4]
+    out = [_margin_row(d, by_date[d]) for d in ends]
+    for i in range(1, len(out)):
+        prev_w, cur = out[i - 1], out[i]
+        if (_week_monday(cur["date"]) - _week_monday(prev_w["date"])).days != 7:
             continue
         if cur["long"] is not None and prev_w["long"] is not None:
             cur["d_long"] = cur["long"] - prev_w["long"]
         if cur["ratio"] is not None and prev_w["ratio"] is not None:
             cur["d_ratio"] = cur["ratio"] - prev_w["ratio"]
-    return out
+    return out[-max(1, weeks):]
+
+
+def margin_latest(rows: List[Dict[str, Any]],
+                  weeks_rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """取得できたいちばん新しい行。表（parse_margin の週末の行）の最後と同じ日なら None（出さない）。
+
+    d_long は先週末比＝最新の行の買い残 − 表の最後の週末の買い残。表の最後の行が最新の行の
+    1つ前の週（週の月曜どうしの差がちょうど7日）の週末でなければ None（週が抜けていれば
+    前週比を出さないのと同じ考え方。黙って2週以上前との差を「先週末比」と呼ばない）。
+    どちらかの買い残が欠損でも None。
+    pub は公表日（PubDate。2026-09-25 申込分より前は null → None）。
+    """
+    by_date = _margin_by_date(rows)
+    if not by_date:
+        return None
+    d = max(by_date)
+    if weeks_rows and weeks_rows[-1]["date"] == d:
+        return None
+    r = by_date[d]
+    row = _margin_row(d, r)
+    last = weeks_rows[-1] if weeks_rows else None
+    base = (last["long"] if (last is not None and
+                             (_week_monday(d) - _week_monday(last["date"])).days == 7) else None)
+    return {"date": d, "pub": (str(r.get("PubDate") or "").strip() or None),
+            "long": row["long"], "short": row["short"], "ratio": row["ratio"],
+            "d_long": (row["long"] - base) if (row["long"] is not None and base is not None) else None}
 
 
 def fetch_margin(jq: JQuants, code: str, target: Optional[str] = None,
-                 weeks: int = 3) -> Tuple[List[Dict[str, Any]], str]:
-    """(直近weeks週, 取得できなかった理由) を返す。取得できたら理由は空文字。
+                 weeks: int = 3) -> Tuple[List[Dict[str, Any]], str, Optional[Dict[str, Any]]]:
+    """(週末の行の直近weeks週, 取得できなかった理由, 最新の行) を返す。取得できたら理由は空文字。
+
+    最新の行（margin_latest）は表の最後と同じ日なら None。週末の行がまだ無くても最新の行があれば
+    理由は空文字（2026-12-02 から。照会のパス・code/from/to・1銘柄1回は変えていない）。
 
     403/401 は「プラン外」、それ以外の HTTP エラーと通信断は「取得失敗」、
     200 でも中身が空なら「データ無し」と、**理由を区別して**返す
@@ -559,20 +627,21 @@ def fetch_margin(jq: JQuants, code: str, target: Optional[str] = None,
                    - dt.timedelta(days=30 * (weeks + 2))).strftime("%Y-%m-%d")
             params.update({"from": frm, "to": target})
         except ValueError:
-            return [], "取得失敗(基準日の書式が不正)"
+            return [], "取得失敗(基準日の書式が不正)", None
     try:
         rows = api(jq, "/markets/margin-interest", params)
     except requests.HTTPError as e:
         st = getattr(getattr(e, "response", None), "status_code", None)
         if st in (401, 403):
-            return [], "プラン外（Standard以上が必要）"
-        return [], f"取得失敗(HTTP {st})"
+            return [], "プラン外（Standard以上が必要）", None
+        return [], f"取得失敗(HTTP {st})", None
     except Exception as e:
-        return [], f"取得失敗({type(e).__name__})"
+        return [], f"取得失敗({type(e).__name__})", None
     if not rows:
-        return [], "データ無し"
-    parsed = parse_margin(rows, weeks)
-    return (parsed, "" if parsed else "データ無し")
+        return [], "データ無し", None
+    parsed = parse_margin(rows, weeks, target)
+    latest = margin_latest(rows, parsed)
+    return (parsed, "" if (parsed or latest) else "データ無し", latest)
 
 
 def volume_profile(dates: List[str], vols: List[Optional[float]],
@@ -1172,10 +1241,13 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
         rec["taboo_hit"] = len(reasons) > 0
         rec["taboo_reason"] = " / ".join(reasons)
 
-    # 信用取引週末残高（G2 修正: v2 の実名は LongVol / ShrtVol）
-    mweeks, mreason = fetch_margin(jq, code, item["date_target"])
-    if mweeks and mweeks[-1]["long"] is not None:
-        rec["margin_long_k"] = round(mweeks[-1]["long"] / 1000, 1)
+    # 信用取引残高（G2 修正: v2 の実名は LongVol / ShrtVol）。2026-09-28 から日次の行なので、
+    # 表は週末の行（mweeks）、取得できたいちばん新しい行は mlatest（表の最後と同じ日なら None）。
+    mweeks, mreason, mlatest = fetch_margin(jq, code, item["date_target"])
+    # margin_long_k と買残÷浮動株は「取得できたいちばん新しい行」の買い残（改修前と同じ値）
+    mnewest = mlatest or (mweeks[-1] if mweeks else None)
+    if mnewest and mnewest["long"] is not None:
+        rec["margin_long_k"] = round(mnewest["long"] / 1000, 1)
 
     # 買残÷浮動株（浮動株はJ-Quants非配信。手入力がある銘柄だけ）
     float_pct = None
@@ -1184,8 +1256,8 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
         fs = float(fs) if fs not in (None, "") else None
     except (TypeError, ValueError):
         fs = None
-    if fs and fs > 0 and mweeks and mweeks[-1]["long"] is not None:
-        float_pct = mweeks[-1]["long"] / fs * 100
+    if fs and fs > 0 and mnewest and mnewest["long"] is not None:
+        float_pct = mnewest["long"] / fs * 100
 
     sh_idx = dm["sh_idx"] if item.get("sh_date") else None
     rec["card"] = {
@@ -1197,7 +1269,10 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
         "margin": {"weeks": [{k: (r2(w[k], 3) if isinstance(w[k], float) else w[k])
                               for k in ("date", "long", "short", "ratio", "d_long", "d_ratio")}
                              for w in mweeks],
-                   "reason": mreason, "float_pct": r2(float_pct, 1)},
+                   "reason": mreason, "float_pct": r2(float_pct, 1),
+                   "latest": ({k: (r2(mlatest[k], 3) if isinstance(mlatest[k], float) else mlatest[k])
+                               for k in ("date", "pub", "long", "short", "ratio", "d_long")}
+                              if mlatest else None)},
         "vol_profile": [{"d": p["d"], "pct": r2(p["pct"], 1), "sh": p["sh"]}
                         for p in volume_profile(dates, vols, sh_idx)],
         "vol_split": {k: (r2(v, 0) if isinstance(v, float) else v)
@@ -1364,6 +1439,7 @@ table.m th,table.m td{padding:5px 8px;border-bottom:1px solid var(--row);text-al
 table.m th{color:var(--ink3);font-weight:600;font-size:11.5px}
 table.m th:first-child,table.m td:first-child{text-align:left}
 table.m.dl th,table.m.dl td{text-align:left}
+table.m.mg th,table.m.mg td{padding-left:4px;padding-right:4px}
 .vp{display:flex;align-items:flex-end;gap:4px;height:92px;border-bottom:1px solid var(--line);position:relative;margin-top:6px}
 .vp div{flex:1;background:#c9cde6;border-radius:3px 3px 0 0;position:relative}
 .vp div.sh{background:var(--accent)}
@@ -1919,27 +1995,42 @@ function secSupply(r, c) {
   h += ref('棒は直近10営業日。S高日が10営業日より前なら<b>基準の100%の棒は画面に出ない</b>（基準はS高日のまま）。'
          + '下げた日／上げた日は S高日の翌日以降を前日比の符号で分けただけの実測値で、前日比ちょうど0の日はどちらにも数えない。'
          + '「枯れている＝買い」ではない。B群の検証を通すまで判断材料の一つとして見る。');
-  h += '</div><div><b>信用残（週次・金曜時点）</b>';
+  h += '</div><div><b>信用残（週末時点・直近3週）</b>';
+  const lt = m.latest || null;   // 取得できたいちばん新しい行（表の最後と同じ日なら null）
   if (ws.length) {
-    h += '<table class="m"><thead><tr><th>週</th><th>買い残</th><th>前週比</th><th>売り残</th><th>倍率</th></tr></thead><tbody>'
+    // 前週比にも値が入るので、この表だけセルの左右の余白を詰める（1400px で折り返さない）
+    h += '<table class="m mg"><thead><tr><th>週末</th><th>買い残</th><th>前週比</th><th>売り残</th><th>倍率</th></tr></thead><tbody>'
        + ws.map(function (w) {
            return '<tr><td>' + esc(md(w.date)) + '</td><td>' + ku(w.long) + '</td><td>' + dku(w.d_long) + '</td><td>'
                 + ku(w.short) + '</td><td>' + fx(w.ratio, 2, '倍') + '</td></tr>';
          }).join('') + '</tbody></table>';
-    const last = ws[ws.length - 1];
-    h += '<div class="kv"><span>信用倍率 前週比</span><b>' + sv(last.d_ratio, 2, '倍') + '</b>';
-    if (has(m.float_pct)) {
-      h += '<span>買い残÷浮動株</span><b class="' + (m.float_pct >= 10 ? 'warn' : '') + '">' + m.float_pct.toFixed(1) + '%'
-         + (m.float_pct >= 25 ? ' ⚠強' : m.float_pct >= 10 ? ' ⚠' : '') + '</b>';
+  } else if (lt) {
+    h += '<div class="unset">週末の行はまだ無い（取得できた行はすべて基準日の週の途中）</div>';
+  }
+  if (ws.length || lt) {
+    if (lt) {   // 最新の行は1行の文（ラベルと値を続けて流す。語の途中では折り返さない）
+      h += '<div class="kv" style="display:block;word-break:keep-all"><span>最新 ' + esc(md(lt.date))
+         + (has(lt.pub) ? '（公表 ' + esc(md(lt.pub)) + '）' : '') + '</span> '
+         + '<b>買い残 ' + ku(lt.long) + '（先週末比 ' + dku(lt.d_long) + '）・売り残 ' + ku(lt.short)
+         + '・倍率 ' + fx(lt.ratio, 2, '倍') + '</b></div>';
     }
-    h += '</div>';
+    let kv = '';
+    if (ws.length) kv += '<span>信用倍率 前週比</span><b>' + sv(ws[ws.length - 1].d_ratio, 2, '倍') + '</b>';
+    if (has(m.float_pct)) {
+      kv += '<span>買い残÷浮動株</span><b class="' + (m.float_pct >= 10 ? 'warn' : '') + '">' + m.float_pct.toFixed(1) + '%'
+          + (m.float_pct >= 25 ? ' ⚠強' : m.float_pct >= 10 ? ' ⚠' : '') + '</b>';
+    }
+    if (kv) h += '<div class="kv">' + kv + '</div>';
   } else {
     h += '<div class="unset">' + NA + '（' + esc(m.reason || '取得不可') + '）</div>';
   }
   h += ref('信用倍率＝買い残÷売り残。<b>日証金の貸借倍率とは別物</b>（日証金分はJ-Quants非配信）。'
-         + '買い残÷浮動株は浮動株を手入力した銘柄だけ（<b>10%以上で⚠・25%以上で⚠強</b>）。'
-         + '週次データは基準日の翌週に公表されるので、当日の需給ではない。'
-         + '「前週比」は1週ちょうど前の週がある場合だけ出す（週が抜けていれば' + NA + '）。');
+         + '買い残÷浮動株は最新の行の買い残で計算し、浮動株を手入力した銘柄だけ出す（<b>10%以上で⚠・25%以上で⚠強</b>）。'
+         + '2026-09-28 から日次の行が配信されている。表は週末どうしの比較、最新は取得できたいちばん新しい日。'
+         + '日付は申込日で、公表はその翌営業日（J-Quants への反映は16時ごろ）。日次の実行の時点では基準日の当日分はまだ無いので、当日の需給ではない。'
+         + '週末はその週の最後の行（金曜が休場ならその前の営業日）で、基準日の週は金曜の行があるときだけ表に入れる。'
+         + '「前週比」は1週ちょうど前の週がある場合だけ出す（週が抜けていれば' + NA + '）。「先週末比」は最新の行と先週の週末の差（先週の週末が無ければ' + NA + '）。'
+         + '株式分割・併合があっても株数は遡って調整されない（J-Quants の仕様）ので、その前後の前週比は跳ぶ。');
   h += '<div class="kv"><span>33業種</span><b>' + (s.name ? esc(s.name) : NAH) + '</b>'
      + '<span>同業種で当日 +' + (s.thr || 3) + '%以上</span><b>' + (has(s.hot) ? s.hot + ' / ' + s.total + '銘柄' : NAH) + '</b></div>';
   h += ref('同業種の本数は全市場の同じ33業種で、自分自身を除いた母数。');
