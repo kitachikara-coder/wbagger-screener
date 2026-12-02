@@ -8,6 +8,7 @@
 import os
 import sys
 import shutil
+import types
 import datetime as dt
 import tempfile
 
@@ -45,10 +46,29 @@ class ScriptedJQ:
         return []
 
 
+class _FrozenDateTime(dt.datetime):
+    """「今日」を試験データの基準日（TARGET）の夕方に固定する。
+
+    main() は latest_trading_date() で **実行日から** 最新の取引日を遡って探す（実行日を含めて10日）。
+    試験データの日足は TARGET（2026-09-11）で終わるので、実行日が 2026-09-21 以降だと
+    取引日が見つからずに rc=1 で止まり、このファイルの4件が落ちていた（本体の不具合ではない）。
+    本体は変えず、テスト側で時計を合わせる。
+    """
+
+    @classmethod
+    def now(cls, tz=None):
+        y, m, d = (int(x) for x in TARGET.split("-"))
+        return cls(y, m, d, 19, 0, tzinfo=tz)       # 日次の実行（18:30 JST）の後
+
+
+_FROZEN_DT = types.SimpleNamespace(**{k: getattr(dt, k) for k in dir(dt) if not k.startswith("_")})
+_FROZEN_DT.datetime = _FrozenDateTime
+
+
 def run_main(jq, crit_over=None, docs=None):
-    """main() を差し替え済みの部品で実行して戻り値を得る。"""
-    orig_jq, orig_crit, orig_docs, orig_env = sc.JQuants, sc.load_criteria, sc.DOCS_DIR, \
-        os.environ.get("JQUANTS_API_KEY")
+    """main() を差し替え済みの部品で実行して戻り値を得る（「今日」は TARGET の夕方）。"""
+    orig_jq, orig_crit, orig_docs, orig_env, orig_dt = sc.JQuants, sc.load_criteria, \
+        sc.DOCS_DIR, os.environ.get("JQUANTS_API_KEY"), sc.dt
     crit = dict(sc.DEFAULT_CRITERIA)
     crit.update(crit_over or {})
     sc.REQ["n"] = 0
@@ -56,11 +76,12 @@ def run_main(jq, crit_over=None, docs=None):
         os.environ["JQUANTS_API_KEY"] = "dummy"
         sc.JQuants = lambda *a, **k: jq
         sc.load_criteria = lambda: crit
+        sc.dt = _FROZEN_DT
         if docs:
             sc.DOCS_DIR = docs
         return sc.main()
     finally:
-        sc.JQuants, sc.load_criteria, sc.DOCS_DIR = orig_jq, orig_crit, orig_docs
+        sc.JQuants, sc.load_criteria, sc.DOCS_DIR, sc.dt = orig_jq, orig_crit, orig_docs, orig_dt
         if orig_env is None:
             os.environ.pop("JQUANTS_API_KEY", None)
         else:
