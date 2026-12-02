@@ -3,7 +3,8 @@
 """層B（銘柄カード）の単体＋E2E。ネット不要（API はモック）。
 
 `python3 -m pytest tests/ -q` でも `python3 tests/test_screener_card.py` でも実行可。
-依頼書 V2 の 4（fetch_margin）を含む。
+依頼書 V2 の 4（fetch_margin）を含む。信用残の日次行（2026-12-02 の依頼書 V2）は
+「信用残の日次行」の節。
 """
 
 import os
@@ -92,27 +93,28 @@ def test_parse_margin_empty():
 
 def test_fetch_margin_success_and_window():
     jq = MarginJQ()
-    ws, reason = sc.fetch_margin(jq, "13010", TARGET, weeks=3)
+    ws, reason, latest = sc.fetch_margin(jq, "13010", TARGET, weeks=3)
     assert reason == "" and len(ws) == 3
-    path, params = jq.calls[0]
-    assert path == "/markets/margin-interest"
-    assert params["code"] == "13010" and params["to"] == TARGET and "from" in params
+    assert latest is None, "いちばん新しい行（9/4 金）が表の最後と同じ日なら最新の行は出さない"
+    # 照会は変えない（2026-12-02 の依頼書の凍結事項: パス・code/from/to・1銘柄1回）
+    assert jq.calls == [("/markets/margin-interest",
+                         {"code": "13010", "from": "2026-04-14", "to": TARGET})]
 
 
 def test_fetch_margin_plan_gated_403_gives_reason():
-    ws, reason = sc.fetch_margin(MarginJQ(exc=http_error(403)), "13010", TARGET)
-    assert ws == [] and "プラン外" in reason
-    ws, reason = sc.fetch_margin(MarginJQ(exc=http_error(401)), "13010", TARGET)
-    assert ws == [] and "プラン外" in reason
+    ws, reason, latest = sc.fetch_margin(MarginJQ(exc=http_error(403)), "13010", TARGET)
+    assert ws == [] and "プラン外" in reason and latest is None
+    ws, reason, latest = sc.fetch_margin(MarginJQ(exc=http_error(401)), "13010", TARGET)
+    assert ws == [] and "プラン外" in reason and latest is None
 
 
 def test_fetch_margin_other_errors_are_distinguished():
-    ws, reason = sc.fetch_margin(MarginJQ(exc=http_error(500)), "13010", TARGET)
-    assert ws == [] and "取得失敗" in reason and "500" in reason
-    ws, reason = sc.fetch_margin(MarginJQ(exc=requests.ConnectionError("boom")), "13010", TARGET)
-    assert ws == [] and "取得失敗" in reason
-    ws, reason = sc.fetch_margin(MarginJQ(rows=[]), "13010", TARGET)
-    assert ws == [] and reason == "データ無し", "空データはプラン外と区別する"
+    ws, reason, latest = sc.fetch_margin(MarginJQ(exc=http_error(500)), "13010", TARGET)
+    assert ws == [] and "取得失敗" in reason and "500" in reason and latest is None
+    ws, reason, latest = sc.fetch_margin(MarginJQ(exc=requests.ConnectionError("boom")), "13010", TARGET)
+    assert ws == [] and "取得失敗" in reason and latest is None
+    ws, reason, latest = sc.fetch_margin(MarginJQ(rows=[]), "13010", TARGET)
+    assert ws == [] and reason == "データ無し" and latest is None, "空データはプラン外と区別する"
 
 
 # ----------------------------------------------------------------------
@@ -254,8 +256,8 @@ def test_dip_volume_split_ignores_unchanged_days():
 
 
 def test_fetch_margin_bad_target_is_a_reason_not_an_exception():
-    ws, reason = sc.fetch_margin(MarginJQ(), "13010", "2026/09/11")
-    assert ws == [] and "書式" in reason
+    ws, reason, latest = sc.fetch_margin(MarginJQ(), "13010", "2026/09/11")
+    assert ws == [] and "書式" in reason and latest is None
 
 
 # ----------------------------------------------------------------------
@@ -305,7 +307,7 @@ def test_card_html_sections_and_notes():
                  '<span class="n">3</span>需給 ', '<span class="n">4</span>位置と財務',
                  '<span class="n">5</span>この銘柄の過去のS高 ', '<span class="n">6</span>判断を記録する ',
                  # 旧カードの節（材料（手入力）／信用残／出来高／セクター連動・過去の類似局面／位置とファンダ）の中身
-                 "（手入力）", "信用残（週次・金曜時点）", "出来高（S高日=100）",
+                 "（手入力）", "信用残（週末時点・直近3週）", "出来高（S高日=100）",
                  "下げた日と上げた日の平均出来高", "33業種", "同業種で当日 +", "過去2年に完了したS高エピソードなし"):
         assert must in html, must
     order = [html.index(f'<span class="n">{n}</span>') for n in range(1, 7)]
@@ -318,7 +320,9 @@ def test_card_html_sections_and_notes():
     assert "日証金の貸借倍率とは別物" in html
     assert "参考のみ・予測に使わない" in html
     assert "「枯れている＝買い」ではない" in html
-    for must in ("前日比ちょうど0の日はどちらにも数えない", "週次データは基準日の翌週に公表されるので、当日の需給ではない",
+    for must in ("前日比ちょうど0の日はどちらにも数えない",
+                 "2026-09-28 から日次の行が配信されている。表は週末どうしの比較、最新は取得できたいちばん新しい日。",
+                 "日付は申込日で、公表はその翌営業日（J-Quants への反映は16時ごろ）。日次の実行の時点では基準日の当日分はまだ無いので、当日の需給ではない。",
                  "<b>10%以上で⚠・25%以上で⚠強</b>", "1週ちょうど前の週がある場合だけ出す",
                  "同業種の本数は全市場の同じ33業種で、自分自身を除いた母数", "件数が少なく、地合いも違う",
                  "材料の中身はJ-Quants非配信。TDnet/EDINET で確認して手入力する。"):
@@ -411,6 +415,267 @@ def test_card_html_is_escaped():
     assert html.count("</script>") == 3, "埋め込みJSONが途中でスクリプトを閉じない（script要素は3つだけ）"
     assert "\\u003c/script\\u003e" in html, "JSON側で < が \\u003c にエスケープされている"
     assert "<img src=x onerror=alert(1)>" not in html
+
+
+# ----------------------------------------------------------------------
+# 信用残の日次行（2026-12-02 の依頼書 V2）
+# J-Quants は 2026-09-28 から日次の行（Date＝申込日・PubDate＝翌営業日）を返す。
+# 表は「週末の行」の直近3週、いちばん新しい行は latest に別に出す。
+# ----------------------------------------------------------------------
+def _next_bday(d):
+    d += dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1)
+    return d
+
+
+def daily_margin(start, end, skip=(), pub=True):
+    """start〜end の平日の日次の行（skip の日付は休場として作らない）。
+
+    値は1行ごとに変える（「直近3行」を採るような書き方では週末の値にならないように）。
+    i 番目の行の買い残 = 1,000,000 + 7,000×i・売り残 = 100,000 + 1,000×i。
+    """
+    rows, d, i = [], dt.date.fromisoformat(start), 0
+    while d <= dt.date.fromisoformat(end):
+        if d.weekday() < 5 and d.isoformat() not in skip:
+            r = {"Date": d.isoformat(), "Code": "13010", "IssType": "2",
+                 "LongVol": 1_000_000.0 + 7_000.0 * i, "ShrtVol": 100_000.0 + 1_000.0 * i,
+                 "LongStdVol": 600_000.0, "ShrtStdVol": 80_000.0,
+                 "LongNegVol": 400_000.0 + 7_000.0 * i, "ShrtNegVol": 20_000.0 + 1_000.0 * i}
+            if pub:
+                r["PubDate"] = _next_bday(d).isoformat()
+            rows.append(r)
+            i += 1
+        d += dt.timedelta(days=1)
+    return rows
+
+
+def _by(rows):
+    return {r["Date"]: r for r in rows}
+
+
+def test_margin_daily_rows_give_week_end_rows_and_week_deltas():
+    """V2-1: 日次の行（3週ぶん・月〜金）→ 週末の行が3つ・前週比が出る・最新の行が表と同じ日なら None。"""
+    rows = daily_margin("2026-11-09", "2026-11-27")
+    by = _by(rows)
+    ws, reason, latest = sc.fetch_margin(MarginJQ(rows=rows), "13010", "2026-12-01")
+    assert [w["date"] for w in ws] == ["2026-11-13", "2026-11-20", "2026-11-27"], "直近3営業日ではなく週末の行"
+    assert reason == "" and latest is None, "いちばん新しい行（11/27 金）は表の最後と同じ日"
+    for w in ws:
+        assert w["long"] == by[w["date"]]["LongVol"] and w["short"] == by[w["date"]]["ShrtVol"]
+    assert ws[0]["d_long"] is None, "11/13 の前の週は取得していない"
+    assert ws[1]["d_long"] == by["2026-11-20"]["LongVol"] - by["2026-11-13"]["LongVol"] == 35_000.0
+    assert ws[2]["d_long"] == 35_000.0
+    ratio = lambda d: by[d]["LongVol"] / by[d]["ShrtVol"]
+    assert abs(ws[2]["d_ratio"] - (ratio("2026-11-27") - ratio("2026-11-20"))) < 1e-12
+
+
+def test_margin_first_table_row_compares_with_the_week_before_the_table():
+    """表（直近3週）の先頭の行も、取得できた1つ前の週があれば前週比を出す（隣り合う週はすべて埋まる）。"""
+    rows = daily_margin("2026-11-02", "2026-11-27")
+    by = _by(rows)
+    ws = sc.parse_margin(rows, 3, "2026-12-01")
+    assert [w["date"] for w in ws] == ["2026-11-13", "2026-11-20", "2026-11-27"]
+    assert ws[0]["d_long"] == by["2026-11-13"]["LongVol"] - by["2026-11-06"]["LongVol"]
+    assert len(sc.parse_margin(rows, 10, "2026-12-01")) == 4
+
+
+def test_margin_target_wednesday_keeps_current_week_out_of_table():
+    """V2-2: 基準日が水曜 → 今週の行（月・火）は表に入らず latest に出る・先週末比が出る。"""
+    rows = daily_margin("2026-11-09", "2026-12-01")        # 基準日 12/2 の当日分はまだ無い
+    by = _by(rows)
+    ws, reason, latest = sc.fetch_margin(MarginJQ(rows=rows), "13010", "2026-12-02")
+    assert [w["date"] for w in ws] == ["2026-11-13", "2026-11-20", "2026-11-27"]
+    assert reason == ""
+    assert list(latest) == ["date", "pub", "long", "short", "ratio", "d_long"]
+    assert latest["date"] == "2026-12-01" and latest["pub"] == "2026-12-02"
+    assert latest["long"] == by["2026-12-01"]["LongVol"] and latest["short"] == by["2026-12-01"]["ShrtVol"]
+    assert abs(latest["ratio"] - by["2026-12-01"]["LongVol"] / by["2026-12-01"]["ShrtVol"]) < 1e-12
+    assert latest["d_long"] == by["2026-12-01"]["LongVol"] - by["2026-11-27"]["LongVol"] == 14_000.0, \
+        "先週末比＝最新の行 − 表の最後の週末"
+
+
+def test_margin_target_week_counts_only_friday():
+    """基準日の週の行は、金曜のときだけ週末の行（週の途中の値を「週末」と呼ばない）。"""
+    rows = daily_margin("2026-11-09", "2026-12-03")        # 基準日 12/4（金）・当日分はまだ無い
+    ws = sc.parse_margin(rows, 3, "2026-12-04")
+    assert ws[-1]["date"] == "2026-11-27", "12/3（木）は基準日の週の途中"
+    assert sc.margin_latest(rows, ws)["date"] == "2026-12-03"
+    rows_f = daily_margin("2026-11-09", "2026-12-04")      # 金曜の行がある（翌日以降の再実行など）
+    ws_f = sc.parse_margin(rows_f, 3, "2026-12-04")
+    assert [w["date"] for w in ws_f] == ["2026-11-20", "2026-11-27", "2026-12-04"]
+    assert sc.margin_latest(rows_f, ws_f) is None
+
+
+def test_margin_friday_holiday_week_ends_on_thursday():
+    """V2-3: 金曜が休場の週（木曜が最後）→ 木曜が週末の行・前後の週との前週比が出る（行の差が6日・8日でも）。
+    休場日の表は使わない（行が来た日だけで決める）。ここでは仮に 11/20（金）を休場とする。"""
+    rows = daily_margin("2026-11-09", "2026-11-27", skip={"2026-11-20"})
+    by = _by(rows)
+    ws = sc.parse_margin(rows, 3, "2026-12-01")
+    assert [w["date"] for w in ws] == ["2026-11-13", "2026-11-19", "2026-11-27"]
+    assert ws[1]["d_long"] == by["2026-11-19"]["LongVol"] - by["2026-11-13"]["LongVol"]    # 6日差
+    assert ws[2]["d_long"] == by["2026-11-27"]["LongVol"] - by["2026-11-19"]["LongVol"]    # 8日差
+    assert ws[1]["d_long"] is not None and ws[2]["d_long"] is not None
+    # 休場の週の翌週に走ったとき（基準日 11/24）: 木曜はもう週末の行（基準日の週ではない）
+    rows2 = daily_margin("2026-11-02", "2026-11-19")
+    ws2 = sc.parse_margin(rows2, 3, "2026-11-24")
+    assert ws2[-1]["date"] == "2026-11-19" and sc.margin_latest(rows2, ws2) is None
+
+
+def test_margin_year_end_week_ends_on_wednesday():
+    """年末（12/31・1/1 は休場）: 12/28 の週は 12/30（水）が週末の行。1/4（月）の実行で表に入る。"""
+    rows = daily_margin("2026-12-07", "2026-12-30")
+    by = _by(rows)
+    ws, reason, latest = sc.fetch_margin(MarginJQ(rows=rows), "13010", "2027-01-04")
+    assert [w["date"] for w in ws] == ["2026-12-18", "2026-12-25", "2026-12-30"]
+    assert reason == "" and latest is None
+    assert ws[-1]["d_long"] == by["2026-12-30"]["LongVol"] - by["2026-12-25"]["LongVol"]
+    # 12/30 が基準日の週の中なら（同じ週の基準日で走った場合）表には入れず、最新の行に出す
+    ws2 = sc.parse_margin(rows, 3, "2026-12-30")
+    assert ws2[-1]["date"] == "2026-12-25" and sc.margin_latest(rows, ws2)["date"] == "2026-12-30"
+
+
+def test_margin_missing_week_gives_none_delta():
+    """V2-4: 週が1つ抜けている → その次の週の前週比は None（黙って2週分を前週比にしない）。"""
+    skip = {f"2026-11-{d:02d}" for d in range(16, 21)}      # 11/16〜11/20 の週が丸ごと無い
+    rows = daily_margin("2026-11-02", "2026-11-27", skip=skip)
+    ws = sc.parse_margin(rows, 3, "2026-12-01")
+    assert [w["date"] for w in ws] == ["2026-11-06", "2026-11-13", "2026-11-27"]
+    assert ws[1]["d_long"] is not None
+    assert ws[2]["d_long"] is None and ws[2]["d_ratio"] is None
+    # 最新の行の1つ前の週が丸ごと無い → 先週末比も None（2週前の週末との差を「先週末比」と呼ばない）
+    skip2 = {f"2026-11-{d:02d}" for d in range(23, 28)}     # 11/23〜11/27 の週が丸ごと無い
+    rows2 = daily_margin("2026-11-02", "2026-12-01", skip=skip2)
+    ws2, reason, lt = sc.fetch_margin(MarginJQ(rows=rows2), "13010", "2026-12-02")
+    assert ws2[-1]["date"] == "2026-11-20" and lt["date"] == "2026-12-01"
+    assert lt["d_long"] is None and lt["long"] is not None and reason == ""
+
+
+def test_margin_weekly_rows_unchanged_with_or_without_target():
+    """V2-5: 週1行（金曜）の旧データは、基準日を渡しても渡さなくても今までの期待値のまま。"""
+    a = sc.parse_margin(MARGIN_ROWS)
+    b = sc.parse_margin(MARGIN_ROWS, 3, TARGET)
+    assert a == b and [w["date"] for w in a] == ["2026-08-21", "2026-08-28", "2026-09-04"]
+    assert a[-1]["d_long"] == 400000.0 and a[0]["d_long"] is None
+    assert sc.margin_latest(MARGIN_ROWS, a) is None
+
+
+def test_margin_weekly_then_daily_boundary_gives_delta():
+    """V2-6: 9/18（金）までは週1行（PubDate なし）・9/25（金）の行から PubDate つき・9/28 から毎営業日の行
+    （実データの形）→ 境目の前週比が出る。"""
+    weekly = [dict(MARGIN_ROWS[i], Date=d) for i, d in enumerate(("2026-09-04", "2026-09-11", "2026-09-18"))]
+    daily = daily_margin("2026-09-25", "2026-10-09")
+    rows = weekly + daily
+    by = _by(rows)
+    ws = sc.parse_margin(rows, 3, "2026-10-13")
+    assert [w["date"] for w in ws] == ["2026-09-25", "2026-10-02", "2026-10-09"]
+    assert ws[0]["d_long"] == by["2026-09-25"]["LongVol"] - by["2026-09-18"]["LongVol"], "週次の金曜と日次の金曜"
+    assert ws[1]["d_long"] == by["2026-10-02"]["LongVol"] - by["2026-09-25"]["LongVol"]
+    assert all(w["d_long"] is not None for w in ws)
+
+
+def test_margin_edge_cases():
+    """V2-7: 空・None・売り残0・PubDate 無し・欠損・日付が読めない行・週末の行がまだ無い銘柄。"""
+    assert sc.parse_margin([], 3, TARGET) == [] and sc.parse_margin(None, 3, TARGET) == []
+    assert sc.margin_latest([], []) is None and sc.margin_latest(None, []) is None
+    rows = daily_margin("2026-11-09", "2026-12-01", pub=False)
+    rows[-1]["ShrtVol"] = 0.0
+    ws = sc.parse_margin(rows, 3, "2026-12-02")
+    lt = sc.margin_latest(rows, ws)
+    assert lt["pub"] is None, "PubDate が無い（2026-09-25 の申込分より前の形）なら None"
+    assert lt["ratio"] is None and lt["long"] is not None and lt["short"] == 0.0, "売り残0は倍率だけ None"
+    rows[-1]["PubDate"] = ""
+    assert sc.margin_latest(rows, ws)["pub"] is None
+    rows[-1]["LongVol"] = None
+    assert sc.margin_latest(rows, ws)["d_long"] is None, "買い残が欠損なら先週末比は None（0 にしない）"
+    rows[-1]["LongVol"] = 1.0
+    assert sc.margin_latest(rows, [dict(ws[-1], long=None)])["d_long"] is None
+    # 日付として読めない行は捨てる（例外にしない）
+    bad = rows + [dict(rows[0], Date="2026/12/01"), dict(rows[0], Date=""), dict(rows[0], Date=None)]
+    assert sc.parse_margin(bad, 3, "2026-12-02") == sc.parse_margin(rows, 3, "2026-12-02")
+    # 基準日が読めなくても落ちない（取得できたいちばん新しい行の日付を基準日の代わりに使う）
+    assert sc.parse_margin(rows, 3, "2026/12/02") == sc.parse_margin(rows, 3, "2026-12-01")
+    # 信用残の行が基準日の週から始まった銘柄: 表は空・最新の行だけ・理由は空（「データ無し」にしない）
+    only = daily_margin("2026-11-30", "2026-12-01")
+    ws2, reason, lt2 = sc.fetch_margin(MarginJQ(rows=only), "13010", "2026-12-02")
+    assert ws2 == [] and reason == "" and lt2["date"] == "2026-12-01" and lt2["d_long"] is None
+
+
+def _record_with_daily_margin(rows, manual_dir=None):
+    bars = {"13010": synth_bars("13010", sh_offset=8)}
+    jq = FakeJQ(bars, margin=rows)
+    brs = bars["13010"]
+    item = {"code": "13010", "close": brs[-1]["C"], "change_pct": 1.0, "stop_high": False,
+            "volume": brs[-1]["Vo"], "sh_date": [r["Date"] for r in brs if r["UL"] == "1"][-1],
+            "sh_vol": None, "sh_close": None, "date_target": TARGET}
+    return sc.analyze_candidate(jq, item, {"13010": "アルファ"}, {"13010": "グロース"},
+                                dict(sc.DEFAULT_CRITERIA), manual_dir=manual_dir)
+
+
+def test_margin_long_k_and_float_pct_use_the_latest_row():
+    """V2-8: margin_long_k（latest.json）と買い残÷浮動株は「取得できた最新の行」の買い残（週末の行ではない）。"""
+    rows = daily_margin("2026-08-17", "2026-09-10")        # 基準日 9/11（金）・当日分はまだ無い
+    by = _by(rows)
+    d = tempfile.mkdtemp()
+    try:
+        with open(os.path.join(d, "1301.yaml"), "w", encoding="utf-8") as f:
+            f.write("float_shares: 10000000\n")
+        rec = _record_with_daily_margin(rows, manual_dir=d)
+    finally:
+        shutil.rmtree(d)
+    m = rec["card"]["margin"]
+    assert list(m) == ["weeks", "reason", "float_pct", "latest"]
+    assert [w["date"] for w in m["weeks"]] == ["2026-08-21", "2026-08-28", "2026-09-04"]
+    assert all(list(w) == ["date", "long", "short", "ratio", "d_long", "d_ratio"] for w in m["weeks"]), \
+        "weeks の各行のキーは変えない"
+    lt = m["latest"]
+    assert lt["date"] == "2026-09-10" and lt["pub"] == "2026-09-11"
+    newest, last_week_end = by["2026-09-10"]["LongVol"], by["2026-09-04"]["LongVol"]
+    assert rec["margin_long_k"] == round(newest / 1000, 1) != round(last_week_end / 1000, 1)
+    assert m["float_pct"] == round(newest / 10_000_000 * 100, 1) == 11.3, "小数1桁に丸めて持つ（今までどおり）"
+    assert lt["d_long"] == newest - last_week_end
+    html, latest_json = render_to_tmp([rec])
+    c = latest_json["candidates"][0]
+    assert c["margin_long_k"] == rec["margin_long_k"] and c["card"]["margin"]["latest"]["date"] == "2026-09-10"
+    data = json.loads(html[html.index("const DATA = ") + len("const DATA = "):html.index(";\nconst ROWS")])
+    assert data["13010"]["card"]["margin"]["latest"] == lt
+    # 週1行の旧データ（最新の行＝表の最後）でも今までどおり表の最後の買い残
+    rec_w, _ = _records_with_margin()
+    assert rec_w["card"]["margin"]["latest"] is None and rec_w["margin_long_k"] == 1800.0
+
+
+def test_margin_card_js_heading_latest_line_and_notes():
+    """③需給の信用残（JS の文字列。CI では JS を実行しないので、決めた式のままかを見る）。"""
+    rec = _record_with_daily_margin(daily_margin("2026-08-17", "2026-09-10"))
+    html, _ = render_to_tmp([rec])
+    j = html.index("function secSupply(")
+    fn = html[j:html.index("\nfunction tile(", j)]
+    blk = fn[fn.index("<b>信用残（週末時点・直近3週）</b>"):fn.index("<span>33業種</span>")]
+    for must in ('<table class="m mg"><thead><tr><th>週末</th><th>買い残</th><th>前週比</th><th>売り残</th><th>倍率</th>',
+                 "const lt = m.latest || null;",
+                 "'<div class=\"kv\" style=\"display:block;word-break:keep-all\"><span>最新 ' + esc(md(lt.date))",
+                 "(has(lt.pub) ? '（公表 ' + esc(md(lt.pub)) + '）' : '') + '</span> '",
+                 "'<b>買い残 ' + ku(lt.long) + '（先週末比 ' + dku(lt.d_long) + '）・売り残 ' + ku(lt.short)",
+                 "'・倍率 ' + fx(lt.ratio, 2, '倍') + '</b></div>'",
+                 "週末の行はまだ無い（取得できた行はすべて基準日の週の途中）",
+                 "sv(ws[ws.length - 1].d_ratio, 2, '倍')",
+                 "日証金の貸借倍率とは別物", "<b>10%以上で⚠・25%以上で⚠強</b>",
+                 "買い残÷浮動株は最新の行の買い残で計算し",
+                 "2026-09-28 から日次の行が配信されている。表は週末どうしの比較、最新は取得できたいちばん新しい日。",
+                 "日付は申込日で、公表はその翌営業日（J-Quants への反映は16時ごろ）。",
+                 "基準日の週は金曜の行があるときだけ表に入れる",
+                 "1週ちょうど前の週がある場合だけ出す", "「先週末比」は最新の行と先週の週末の差（先週の週末が無ければ",
+                 "株式分割・併合があっても株数は遡って調整されない"):
+        assert must in blk, must
+    assert "週次・金曜時点" not in html and "週次データは基準日の翌週に公表" not in html
+    # 増減に良し悪しの色を付けない（色つきの sg() や up/dn のクラスを使わない。⚠ の warn は浮動株比だけ）
+    for bad in ("sg(", "'up'", "'dn'", 'class="up', 'class="dn', "good"):
+        assert bad not in blk, bad
+    assert blk.count("warn") == 1
+    # 信用残の表だけ余白を詰める（ほかの表 table.m は変えない）
+    assert "table.m.mg th,table.m.mg td{padding-left:4px;padding-right:4px}" in html
+    assert "table.m th,table.m td{padding:5px 8px;" in html and html.count('class="m mg"') == 1
 
 
 def _run_all():
