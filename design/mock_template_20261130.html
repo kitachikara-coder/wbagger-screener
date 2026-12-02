@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ストップ高後の押し目（試作 2026-11-30）</title>
+<style>
+:root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--ink3:#9a9ebb;--note:#7b7f9e;--line:#e6e8f3;--row:#eef0f7;
+--ctrl:#fafbff;--hover:#f6f6fd;--up:#0a8a5c;--dn:#d8442f;--rail:#2b2f55;--accent:#c27a00;--soft:#fbf1dd;--bar2:#7c86c9;
+--shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
+.rail{position:fixed;left:0;top:0;bottom:0;width:64px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;z-index:5}
+.rail a{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:11px;font-weight:700;text-align:center;line-height:1.15;opacity:.75}
+.rail a:hover{background:rgba(255,255,255,.12);opacity:1}
+.rail a.on{background:var(--accent);opacity:1;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+main{margin-left:64px;padding:18px 20px 60px;max-width:1500px}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:14px}
+.head{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline}
+.head h1{font-size:19px;margin:0}
+.chip{display:inline-block;background:var(--soft);color:var(--accent);font-weight:700;font-size:11px;padding:2px 9px;border-radius:99px}
+.head .meta{color:var(--ink2);font-size:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.kpi{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:12px 16px}
+.kpi .l{color:var(--ink2);font-size:11.5px}
+.kpi .v{font-size:24px;font-weight:700;line-height:1.25}
+.kpi .v small{font-size:12px;color:var(--ink2);font-weight:500;margin-left:4px}
+.kpi .s{color:var(--note);font-size:11.5px}
+.seg{display:inline-flex;background:var(--bg);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;padding:6px 12px;border-radius:8px;font:inherit;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.seg button b{font-weight:700;color:var(--ink3);margin-left:4px;font-size:11.5px}
+.seg button.on{background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 1px 4px rgba(68,72,140,.15)}
+.seg button.on b{color:var(--accent)}
+.filt{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.filt .lb{color:var(--ink2);font-size:11.5px;margin-right:4px}
+.tg{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--ctrl);border-radius:99px;padding:5px 12px;cursor:pointer;user-select:none;color:var(--ink2)}
+.tg.on{border-color:var(--accent);background:var(--soft);color:var(--ink);font-weight:600}
+.tg i{width:8px;height:8px;border-radius:50%;background:var(--ink3);display:inline-block}
+.tg.on i{background:var(--accent)}
+input[type=text],input[type=number],select{font:inherit;color:var(--ink);background:var(--ctrl);border:1px solid var(--line);border-radius:9px;padding:6px 9px}
+input[type=number]{width:74px}
+#q{width:170px}
+details.more{margin-top:10px}
+details.more summary{cursor:pointer;color:var(--ink2);font-size:12px}
+.legend{color:var(--note);font-size:11.5px;margin-top:10px;line-height:1.7}
+.legend b{color:var(--ink2)}
+.twrap{overflow-x:auto}
+table.t{border-collapse:collapse;width:100%;min-width:900px}
+table.t th{position:sticky;top:0;background:var(--card);color:var(--ink3);font-weight:600;font-size:11.5px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.t th.s{cursor:pointer}
+table.t th.s:hover{color:var(--ink)}
+table.t th .ar{color:var(--accent)}
+table.t td{padding:9px 10px;border-bottom:1px solid var(--row);vertical-align:middle}
+table.t tbody tr{cursor:pointer}
+table.t tbody tr:hover{background:var(--hover)}
+table.t tbody tr.sel{background:var(--soft)}
+table.t tbody tr.tb .nm b,table.t tbody tr.tb .big{color:var(--ink2)}
+.nm b{font-size:14px;display:block;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--note);font-size:11.5px;white-space:nowrap}
+.big{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
+.bar{height:6px;background:var(--row);border-radius:4px;margin:4px 0 3px;width:110px;overflow:hidden;position:relative}
+.bar span{display:block;height:100%;border-radius:4px}
+.bar.dd span{background:var(--bar2)}
+.bar.dry span{background:var(--accent)}
+.bar.dry.over span{background:repeating-linear-gradient(45deg,var(--accent),var(--accent) 4px,#e3b866 4px,#e3b866 8px)}
+.bd{display:inline-block;font-size:11px;font-weight:700;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.k-stick{background:#e8ebfb;color:#3d4aa8}
+.k-touch{background:#f1f1f6;color:#6b6f8c;border:1px dashed #b9bcd6}
+.m-up{background:#e3f0ff;color:#1c5fb8}.m-deal{background:#e2f5f1;color:#0f7a68}.m-theme{background:#f1eafd;color:#6a3fc0}
+.m-unk{background:#eeeef2;color:#5c6080}.m-none{background:transparent;color:var(--ink3);border:1px dashed var(--ink3)}
+.w-earn{background:#fde8e4;color:#b8321f}.w-tb{background:#fff1ee;color:#b8321f;border:1px solid #f3c6bd}
+.up{color:var(--up)}.dn{color:var(--dn)}.na{color:var(--ink3)}
+svg.spark polyline{fill:none;stroke:var(--ink2);stroke-width:1.5}
+svg.spark .spm{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 2}
+svg.spark .spd{fill:var(--accent)}svg.spark .spe{fill:var(--ink)}
+.empty{padding:28px;text-align:center;color:var(--note)}
+/* ドロワー */
+#ov{position:fixed;inset:0;background:rgba(31,35,64,.28);opacity:0;pointer-events:none;transition:.18s;z-index:8}
+#ov.on{opacity:1;pointer-events:auto}
+#dw{position:fixed;top:0;right:0;bottom:0;width:min(760px,100%);background:var(--bg);transform:translateX(102%);transition:.2s;z-index:9;overflow-y:auto;padding:14px 16px 40px;box-shadow:-10px 0 30px rgba(31,35,64,.18)}
+#dw.on{transform:none}
+.dh{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.dh h2{margin:0;font-size:18px}
+.dh .px{font-size:15px;font-weight:700}
+.dh .sp{flex:1}
+.ib{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 11px;font:inherit;color:var(--ink2);cursor:pointer}
+.ib:hover{color:var(--ink)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.step{background:var(--card);border-radius:12px;padding:9px 11px;position:relative;box-shadow:var(--shadow)}
+.step .l{font-size:11px;color:var(--ink2)}.step .v{font-size:15px;font-weight:700}.step .s{font-size:11px;color:var(--note)}
+.step:not(:last-child)::after{content:"›";position:absolute;right:-9px;top:50%;transform:translateY(-50%);color:var(--ink3);font-size:16px;z-index:1}
+.sec{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:13px 15px;margin-bottom:12px}
+.sec h3{margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:8px}
+.sec h3 .n{background:var(--accent);color:#fff;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.sec h3 .hint{font-weight:400;color:var(--note);font-size:11.5px}
+.mat{white-space:pre-wrap;line-height:1.7}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin-top:8px}
+.kv span{color:var(--ink2)}
+.unset{border:1px dashed var(--ink3);border-radius:10px;padding:10px 12px;color:var(--ink2);background:var(--ctrl)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.tfb{display:inline-flex;gap:4px;margin-left:auto}
+.tfb button{border:1px solid var(--line);background:var(--ctrl);border-radius:8px;padding:3px 10px;font:inherit;cursor:pointer;color:var(--ink2)}
+.tfb button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.cl{font-size:11px;color:var(--ink2);margin:2px 0 6px}
+.cl i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin:0 4px 0 10px}
+svg.ch{display:block;width:100%}
+svg.ch text{font-size:10px;fill:#7b7f9e}
+table.m{border-collapse:collapse;width:100%}
+table.m th,table.m td{padding:5px 8px;border-bottom:1px solid var(--row);text-align:right;font-variant-numeric:tabular-nums}
+table.m th{color:var(--ink3);font-weight:600;font-size:11.5px}
+table.m th:first-child,table.m td:first-child{text-align:left}
+.vp{display:flex;align-items:flex-end;gap:4px;height:92px;border-bottom:1px solid var(--line);position:relative;margin-top:6px}
+.vp div{flex:1;background:#c9cde6;border-radius:3px 3px 0 0;min-height:2px;position:relative}
+.vp div.sh{background:var(--accent)}
+.vp div.now{background:var(--ink)}
+.vpl{display:flex;gap:4px;font-size:9.5px;color:var(--note);margin-top:3px}
+.vpl span{flex:1;text-align:center;overflow:hidden}
+.hb{display:grid;grid-template-columns:86px 1fr 96px;gap:6px;align-items:center;margin-top:6px}
+.hb .b{height:10px;border-radius:5px;background:var(--row);overflow:hidden}
+.hb .b span{display:block;height:100%;border-radius:5px}
+.pos{display:flex;flex-wrap:wrap;gap:6px}
+.pos span{background:var(--bg);border-radius:8px;padding:3px 9px;font-size:12px}
+.fg{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.fg div{background:var(--bg);border-radius:10px;padding:7px 9px}
+.fg .l{font-size:11px;color:var(--ink2)}.fg .v{font-weight:700;font-size:14px}
+.log label{margin-right:12px}
+.log input[type=text]{width:100%;margin:8px 0}
+.log code{display:block;background:var(--bg);border-radius:8px;padding:8px;font-size:11.5px;word-break:break-all;margin-top:8px;min-height:18px}
+.foot{color:var(--note);font-size:11.5px;line-height:1.8}
+@media(max-width:860px){
+ .rail{position:static;width:auto;height:auto;flex-direction:row;padding:8px 10px;justify-content:flex-start}
+ .rail a{height:38px;width:auto;padding:0 12px}
+ main{margin-left:0;padding:12px 10px 60px}
+ .kpis{grid-template-columns:1fr 1fr}
+ .c-sp,.c-to,.c-wr{display:none}
+ table.t{min-width:0}
+ .bar{width:64px}
+ .nm b{max-width:150px}
+ table.t td,table.t th{padding:8px 6px}
+ .steps{grid-template-columns:1fr 1fr}.step::after{display:none}
+ .g2{grid-template-columns:1fr}.fg{grid-template-columns:1fr 1fr}
+}
+</style></head><body>
+<nav class="rail">
+  <a class="on" href="#">S高<br>押し目</a>
+  <a href="./backtest_dip.html">押し目<br>検証</a>
+  <a href="./backtest.html">S高<br>検証</a>
+  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>
+</nav>
+<main>
+  <div class="card head">
+    <h1>ストップ高後の押し目</h1><span class="chip">東証グロース＋スタンダード</span>
+    <span class="meta" id="meta"></span>
+  </div>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="card">
+    <div class="filt">
+      <span><span class="lb">S高からの日数</span><span class="seg" id="seg-stage"></span></span>
+      <span><span class="lb">S高の種別</span><span class="seg" id="seg-kind"></span></span>
+      <span><span class="lb">市場</span><span class="seg" id="seg-mkt"></span></span>
+    </div>
+    <div class="filt" style="margin-top:10px">
+      <span class="tg" data-k="man"><i></i>材料入力済みだけ</span>
+      <span class="tg" data-k="noTb"><i></i>タブー該当を隠す</span>
+      <span class="tg" data-k="noEarn"><i></i>決算5営業日以内を隠す</span>
+      <span class="tg" data-k="liq"><i></i>代金1億円以上</span>
+      <span><span class="lb">材料</span><select id="mcl"></select></span>
+      <input type="text" id="q" placeholder="コード・銘柄・業種で検索">
+      <button class="ib" id="reset">リセット</button>
+      <span class="sub" id="cnt"></span>
+    </div>
+    <details class="more"><summary>数値で絞る（高値からの下落率・枯れ比）</summary>
+      <div class="filt" style="margin-top:8px">
+        <span><span class="lb">高値から</span><input type="number" id="ddmin" placeholder="-30"> 〜 <input type="number" id="ddmax" placeholder="-10"> %</span>
+        <span><span class="lb">枯れ比（当日）≤</span><input type="number" id="dry" placeholder="30"> %</span>
+      </div>
+    </details>
+    <div class="legend">
+      <b>高値から</b>＝S高後の最高値からどれだけ下げたか（バーが長いほど深い）。
+      <b>出来高の枯れ</b>＝S高日の出来高を100としたきょうの出来高（バーが短いほど枯れている。縞は100%超＝S高日より多い）。
+      <b>値動き</b>の縦線がS高日。いずれも事実の表示で、良し悪しの判定ではない（検証では無選別を上回らなかった）。
+    </div>
+  </div>
+
+  <div class="card" style="padding:6px 8px 10px">
+    <div class="twrap"><table class="t"><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+  <div class="foot">
+    並び順は現行と同じ（S高日が新しい順 → 枯れ比が低い順）。見出しをクリックすると並べ替え。行をクリックすると右に銘柄カードが開く（← → で前後の銘柄）。<br>
+    本表は機械的な抽出であり投資助言ではない。最終判断は自己責任。試作：数値・母集団は 2026-09-11 断面の実データ（S高種別・手入力17件を反映）。
+  </div>
+</main>
+<div id="ov"></div>
+<aside id="dw"></aside>
+
+<script>
+const D = __DATA__;
+const R = D.rows;
+const st = {stage:'all',kind:'',mkt:'',mcl:'',q:'',man:false,noTb:false,noEarn:false,liq:false,sortK:null,sortDir:1,sel:null,tf:'d'};
+let cur = [];
+const NA = '<span class="na">—</span>';
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const has = v => v !== null && v !== undefined && v !== '';
+const fx = (v,d,suf) => has(v) ? (Number(v).toFixed(d) + (suf||'')) : NA;
+const sg = (v,d,suf) => has(v) ? ('<span class="'+(v>0?'up':(v<0?'dn':''))+'">'+(v>0?'+':'')+Number(v).toFixed(d)+(suf||'')+'</span>') : NA;
+const yen = v => has(v) ? '¥'+Number(v).toLocaleString('ja-JP',{maximumFractionDigits:1}) : NA;
+const MC = {'上方修正':'m-up','大型契約・提携':'m-deal','テーマ連想':'m-theme','仕手・材料不明':'m-unk'};
+const STAGES = [['all','すべて',r=>true],['d0','当日',r=>r.since===0],['d1','1〜5日前',r=>r.since>=1&&r.since<=5],['d6','6日以上前',r=>r.since>=6]];
+
+function passes(r){
+  const sdef = STAGES.find(s=>s[0]===st.stage); if(!sdef[2](r)) return false;
+  if(st.kind && r.shk!==st.kind) return false;
+  if(st.mkt && r.mk!==st.mkt) return false;
+  if(st.mcl && r.mcl!==st.mcl) return false;
+  if(st.man && r.mcl==='未') return false;
+  if(st.noTb && r.tb) return false;
+  if(st.noEarn && has(r.ed) && r.ed<=5) return false;
+  if(st.liq && !(r.to>=1)) return false;
+  const a=numv('ddmin'), b=numv('ddmax'), y=numv('dry');
+  if(a!==null && !(has(r.dd)&&r.dd>=a)) return false;
+  if(b!==null && !(has(r.dd)&&r.dd<=b)) return false;
+  if(y!==null && !(has(r.dry)&&r.dry<=y)) return false;
+  if(st.q){ const t=(r.c+' '+r.n+' '+(r.sec||'')).toLowerCase(); if(t.indexOf(st.q.toLowerCase())<0) return false; }
+  return true;
+}
+function numv(id){ const v=document.getElementById(id).value.trim(); return v===''?null:parseFloat(v); }
+
+function spark(r){
+  const a=r.sp; if(!a||a.length<2) return NA;
+  const w=96,h=30,p=3,mn=Math.min.apply(null,a),mx=Math.max.apply(null,a);
+  const X=i=>p+i*(w-2*p)/(a.length-1), Y=v=>mx===mn?h/2:p+(mx-v)*(h-2*p)/(mx-mn);
+  const pts=a.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
+  let mk='';
+  if(has(r.si)&&r.si>=0&&r.si<a.length) mk='<line class="spm" x1="'+X(r.si)+'" x2="'+X(r.si)+'" y1="1" y2="'+(h-1)+'"/><circle class="spd" r="2.6" cx="'+X(r.si)+'" cy="'+Y(a[r.si])+'"/>';
+  return '<svg class="spark" width="'+w+'" height="'+h+'"><polyline points="'+pts+'"/>'+mk+'<circle class="spe" r="2.2" cx="'+X(a.length-1)+'" cy="'+Y(a[a.length-1])+'"/></svg>';
+}
+function kindBd(k){ return k==='張り付き'?'<span class="bd k-stick">張り付き</span>':(k==='一時'?'<span class="bd k-touch">一時</span>':''); }
+function matBd(m){ return m&&m!=='未' ? '<span class="bd '+(MC[m]||'m-unk')+'">'+esc(m)+'</span>' : '<span class="bd m-none">未入力</span>'; }
+function tbChips(t){
+  if(!t) return '';
+  return t.split(' / ').map(s=>{
+    let lab=s; const m=s.match(/自己資本比率(-?[\d.]+)%/);
+    if(m) lab='自己資本 '+m[1]+'%'; else if(s.indexOf('営業CF')>=0) lab='営業CF 3期赤字';
+    return '<span class="bd w-tb" title="'+esc(s)+'">'+esc(lab)+'</span>';
+  }).join(' ');
+}
+function earnHtml(r){
+  if(!has(r.edate)) return '';
+  const md=r.edate.slice(5).replace('-','/');
+  if(has(r.ed)&&r.ed<=5) return '<span class="bd w-earn">決算まで '+r.ed+'日（'+md+'）</span>';
+  return '<span class="sub">決算 '+md+(r.econf?'':'（推定）')+'</span>';
+}
+const COLS=[
+ ['銘柄',null,''],['ストップ高','since',''],['S高後の値動き',null,'c-sp'],['高値から','dd',''],['出来高の枯れ','dry',''],
+ ['代金(20日)','to','c-to'],['株価','chg',''],['材料・決算','mcl',''],['注意',null,'c-wr']];
+function rowHtml(r){
+  const ddw=has(r.dd)?Math.min(100,Math.abs(r.dd)/60*100):0, dw=has(r.dry)?Math.min(100,r.dry):0;
+  return '<tr data-c="'+r.c+'" class="'+(r.tb?'tb ':'')+(st.sel===r.c?'sel':'')+'">'
+   +'<td class="nm"><b title="'+esc(r.n)+'">'+esc(r.n)+'</b><span class="sub">'+esc(r.c)+' ・ '+esc(r.mk)+' ・ '+esc(r.sec||'')+'</span></td>'
+   +'<td><span class="big">'+esc(r.sh)+'</span> <span class="sub">'+(r.since===0?'きょう':(has(r.since)?r.since+'日前':''))+'</span><br>'+kindBd(r.shk)+'</td>'
+   +'<td class="c-sp">'+spark(r)+'</td>'
+   +'<td><span class="big">'+fx(r.dd,1,'%')+'</span><div class="bar dd"><span style="width:'+ddw+'%"></span></div><span class="sub">高値から '+(has(r.dp)?r.dp+'日':'—')+'</span></td>'
+   +'<td><span class="big">'+fx(r.dry,r.dry<10?1:0,'%')+'</span><div class="bar dry'+(r.dry>100?' over':'')+'"><span style="width:'+dw+'%"></span></div><span class="sub">5日平均 '+(has(r.dry5)?Number(r.dry5).toFixed(r.dry5<10?1:0)+'%':'—')+'</span></td>'
+   +'<td class="c-to num">'+(has(r.to)?('<span class="'+(r.to<1?'na':'')+'">'+Number(r.to).toFixed(1)+'億</span>'):NA)+'</td>'
+   +'<td class="num"><b>'+yen(r.px)+'</b><br>'+sg(r.chg,2,'%')+'</td>'
+   +'<td>'+matBd(r.mcl)+'<br>'+earnHtml(r)+'</td>'
+   +'<td class="c-wr">'+tbChips(r.tb)+'</td></tr>';
+}
+function cmp(a,b){
+  const k=st.sortK; let va=a[k], vb=b[k];
+  const na=!has(va), nb=!has(vb); if(na&&nb) return 0; if(na) return 1; if(nb) return -1;
+  if(typeof va==='string') return va.localeCompare(vb,'ja')*st.sortDir;
+  return (va-vb)*st.sortDir;
+}
+function draw(){
+  document.getElementById('thead').innerHTML=COLS.map(c=>'<th class="'+(c[1]?'s ':'')+c[2]+'" data-k="'+(c[1]||'')+'">'+c[0]
+     +(c[1]&&st.sortK===c[1]?' <span class="ar">'+(st.sortDir>0?'▲':'▼')+'</span>':'')+'</th>').join('');
+  cur=R.filter(passes); if(st.sortK) cur=cur.slice().sort(cmp);
+  document.getElementById('tbody').innerHTML=cur.length?cur.map(rowHtml).join(''):'<tr><td colspan="9" class="empty">条件に合う銘柄がない。「リセット」で戻せる。</td></tr>';
+  document.getElementById('cnt').textContent='表示 '+cur.length+' / '+R.length+' 件';
+  segs();
+}
+function seg(id,items,key){
+  document.getElementById(id).innerHTML=items.map(it=>'<button data-v="'+it[0]+'" class="'+(st[key]===it[0]?'on':'')+'">'+it[1]+'<b>'+it[2]+'</b></button>').join('');
+}
+function segs(){
+  seg('seg-stage',STAGES.map(s=>[s[0],s[1],R.filter(s[2]).length]),'stage');
+  seg('seg-kind',[['','すべて',R.length],['張り付き','張り付き',R.filter(r=>r.shk==='張り付き').length],['一時','一時',R.filter(r=>r.shk==='一時').length]],'kind');
+  const mk=[...new Set(R.map(r=>r.mk))].sort();
+  seg('seg-mkt',[['','すべて',R.length]].concat(mk.map(m=>[m,m,R.filter(r=>r.mk===m).length])),'mkt');
+  document.querySelectorAll('.tg').forEach(e=>e.classList.toggle('on',!!st[e.dataset.k]));
+}
+function kpis(){
+  const n=R.length, d0=R.filter(r=>r.since===0).length, stick=R.filter(r=>r.shk==='張り付き').length, touch=R.filter(r=>r.shk==='一時').length;
+  const man=R.filter(r=>r.mcl!=='未'), tb=R.filter(r=>r.tb).length, es=R.filter(r=>has(r.ed)&&r.ed<=5);
+  const by={}; man.forEach(r=>by[r.mcl]=(by[r.mcl]||0)+1);
+  const k=[
+   ['直近20営業日にS高',n,'件','うち きょうS高 '+d0+'件'],
+   ['S高の種別',stick,'張り付き','一時（引けで戻された） '+touch+'件'],
+   ['材料を入力済み',man.length,'件',Object.keys(by).map(x=>x+' '+by[x]).join('・')||'まだ無い'],
+   ['注意',es.length,'件が決算5営業日以内',(es.length?es.map(r=>r.n).join('・')+' ／ ':'')+'タブー該当 '+tb+'件']];
+  document.getElementById('kpis').innerHTML=k.map(x=>'<div class="kpi"><div class="l">'+x[0]+'</div><div class="v">'+x[1]+'<small>'+x[2]+'</small></div><div class="s">'+esc(x[3])+'</div></div>').join('');
+  document.getElementById('meta').textContent='データ基準日 '+D.date+'（終値）';
+}
+
+/* ---------- チャート（SVG） ---------- */
+function yscale(mn,mx,T,B){ if(mx===mn){mx+=1;mn-=1;} return v=>T+(mx-v)*(B-T)/(mx-mn); }
+function pathOf(rows,i,X,Y){ let d='',pen=false; rows.forEach((r,k)=>{ const v=r[i]; if(!has(v)){pen=false;return;} d+=(pen?'L':'M')+X(k).toFixed(1)+' '+Y(v).toFixed(1); pen=true; }); return d; }
+function candle(rows,shi,peak,W){
+  const H=250,L=6,Rr=54,T=10,B=H-20,n=rows.length; if(!n) return '';
+  let mn=Infinity,mx=-Infinity; rows.forEach(r=>{ if(has(r[3])) mn=Math.min(mn,r[3]); if(has(r[2])) mx=Math.max(mx,r[2]); });
+  if(has(peak)) mx=Math.max(mx,peak);
+  const pad=(mx-mn)*0.05; mn-=pad; mx+=pad;
+  const bw=(W-L-Rr)/n, X=k=>L+bw*(k+.5), Y=yscale(mn,mx,T,B);
+  let s='';
+  for(let g=0;g<=4;g++){ const v=mn+(mx-mn)*g/4, y=Y(v); s+='<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+y+'" y2="'+y+'" stroke="#eef0f7"/><text x="'+(W-Rr+5)+'" y="'+(y+3)+'">'+Math.round(v).toLocaleString()+'</text>'; }
+  const stp=Math.max(1,Math.round(n/6)); rows.forEach((r,k)=>{ if(k%stp===0) s+='<text x="'+X(k)+'" y="'+(H-5)+'" text-anchor="'+(k===0?'start':'middle')+'">'+r[0]+'</text>'; });
+  if(has(shi)&&shi>=0&&shi<n) s+='<rect x="'+(X(shi)-bw/2-1)+'" y="'+T+'" width="'+(bw+2)+'" height="'+(B-T)+'" fill="#fbf1dd"/><text x="'+X(shi)+'" y="'+(T+9)+'" text-anchor="middle" style="fill:#c27a00;font-weight:700">S高</text>';
+  if(has(peak)){ const y=Y(peak); s+='<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+y+'" y2="'+y+'" stroke="#c27a00" stroke-dasharray="4 3"/><text x="'+(L+4)+'" y="'+(y-4)+'" style="fill:#c27a00">S高後の高値 '+Number(peak).toLocaleString()+'</text>'; }
+  rows.forEach((r,k)=>{ const o=r[1],h=r[2],l=r[3],c=r[4]; if(!has(o)||!has(c)||!has(h)||!has(l)) return;
+    const col=c>=o?'#0a8a5c':'#d8442f', x=X(k), y1=Y(Math.max(o,c)), y2=Y(Math.min(o,c));
+    s+='<line x1="'+x+'" x2="'+x+'" y1="'+Y(h)+'" y2="'+Y(l)+'" stroke="'+col+'"/><rect x="'+(x-bw*.32)+'" y="'+y1+'" width="'+(bw*.64)+'" height="'+Math.max(1,y2-y1)+'" fill="'+col+'"/>'; });
+  [[5,'#e39a1c'],[6,'#3d7fd6'],[7,'#9b6ad6']].forEach(m=>{ s+='<path d="'+pathOf(rows,m[0],X,Y)+'" fill="none" stroke="'+m[1]+'" stroke-width="1.3"/>'; });
+  return '<svg class="ch" viewBox="0 0 '+W+' '+H+'" height="'+H+'">'+s+'</svg>';
+}
+function sub(rows,W,lines,bar,rng,guides){
+  const H=84,L=6,Rr=54,T=6,B=H-6,n=rows.length; if(!n) return '';
+  let mn=Infinity,mx=-Infinity;
+  if(rng){mn=rng[0];mx=rng[1];} else { rows.forEach(r=>lines.map(x=>x[0]).concat(bar!=null?[bar]:[]).forEach(i=>{ if(has(r[i])){mn=Math.min(mn,r[i]);mx=Math.max(mx,r[i]);} })); if(mn===Infinity) return ''; mn=Math.min(mn,0); mx=Math.max(mx,0); }
+  const bw=(W-L-Rr)/n, X=k=>L+bw*(k+.5), Y=yscale(mn,mx,T,B); let s='';
+  (guides||[0]).forEach(g=>{ if(g>=mn&&g<=mx){ const y=Y(g); s+='<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+y+'" y2="'+y+'" stroke="#e6e8f3"/><text x="'+(W-Rr+5)+'" y="'+(y+3)+'">'+g+'</text>'; } });
+  if(bar!=null) rows.forEach((r,k)=>{ const v=r[bar]; if(!has(v)) return; const y0=Y(0), y=Y(v); s+='<rect x="'+(X(k)-bw*.3)+'" y="'+Math.min(y,y0)+'" width="'+(bw*.6)+'" height="'+Math.max(.5,Math.abs(y-y0))+'" fill="#c9cde6"/>'; });
+  lines.forEach(m=>{ s+='<path d="'+pathOf(rows,m[0],X,Y)+'" fill="none" stroke="'+m[1]+'" stroke-width="1.3"/>'; });
+  return '<svg class="ch" viewBox="0 0 '+W+' '+H+'" height="'+H+'">'+s+'</svg>';
+}
+function drawCharts(r){
+  const box=document.getElementById('chbox'); if(!box) return;
+  const rows=(r.ch&&r.ch[st.tf])||[]; const W=Math.max(320,box.clientWidth||680);
+  if(!rows.length){ box.innerHTML='<div class="unset">チャートのデータが足りない（新規上場など）。</div>'; return; }
+  box.innerHTML='<div class="cl">ローソク足<i style="background:#e39a1c"></i>5日線<i style="background:#3d7fd6"></i>25日線<i style="background:#9b6ad6"></i>75日線</div>'
+   +candle(rows, st.tf==='d'?r.shd:null, st.tf==='d'?r.peak:null, W)
+   +'<div class="cl" style="margin-top:8px">MACD<i style="background:#e39a1c"></i>MACD<i style="background:#d8442f"></i>シグナル</div>'+sub(rows,W,[[8,'#e39a1c'],[9,'#d8442f']],10,null,[0])
+   +'<div class="cl" style="margin-top:8px">RCI<i style="background:#e39a1c"></i>9<i style="background:#3d7fd6"></i>26</div>'+sub(rows,W,[[11,'#e39a1c'],[12,'#3d7fd6']],null,[-100,100],[-80,0,80]);
+  document.querySelectorAll('.tfb button').forEach(b=>b.classList.toggle('on',b.dataset.tf===st.tf));
+}
+
+/* ---------- 銘柄カード（ドロワー） ---------- */
+function ku(v){ return has(v)?Math.round(v/1000).toLocaleString()+'千株':NA; }
+function secMat(r){
+  const c=r.card||{}; let h='<div class="sec"><h3><span class="n">1</span>材料 <span class="hint">なぜストップ高になったか・続くか（手入力）</span></h3>';
+  if(!c.material){ return h+'<div class="unset">まだ入力していない。TDnet・株探で材料を確認して <b>manual/'+esc(r.c)+'.yaml</b> に書くと、ここと一覧に出る。</div></div>'; }
+  h+=matBd(r.mcl)+' '+earnHtml(r)+'<div class="mat" style="margin-top:8px">'+esc(c.material.trim())+'</div>';
+  h+='<div class="kv"><span>継続性</span><b style="font-weight:500">'+esc(c.continuity||'—')+'</b>';
+  if(c.note) h+='<span>メモ</span><b style="font-weight:500">'+esc(c.note)+'</b>';
+  return h+'</div></div>';
+}
+function secChart(){
+  return '<div class="sec"><h3><span class="n">2</span>チャート <span class="hint">黄色の帯がS高日・点線がS高後の高値</span><span class="tfb"><button data-tf="d">日足</button><button data-tf="w">週足</button></span></h3><div id="chbox"></div></div>';
+}
+function secSupply(r){
+  const c=r.card||{}, vp=c.vol_profile||[], vs=c.vol_split||{}, m=c.margin||{}, ws=m.weeks||[];
+  let h='<div class="sec"><h3><span class="n">3</span>需給 <span class="hint">出来高は枯れたか・信用の買いは溜まっていないか</span></h3><div class="g2"><div>';
+  h+='<b>出来高（S高日＝100）</b>';
+  if(vp.length){ const mx=Math.max(100,Math.max.apply(null,vp.map(p=>p.pct||0)));
+    h+='<div class="vp">'+vp.map((p,i)=>'<div class="'+(p.sh?'sh':(i===vp.length-1?'now':''))+'" style="height:'+Math.max(2,(p.pct||0)/mx*100)+'%" title="'+p.d+' '+p.pct+'%"></div>').join('')+'</div>'
+      +'<div class="vpl">'+vp.map(p=>'<span>'+p.d.slice(3)+'</span>').join('')+'</div><div class="sub">橙＝S高日・黒＝きょう（'+fx(r.dry,1,'%')+'）</div>'; }
+  else h+='<div class="sub">データ無し</div>';
+  const mxs=Math.max(vs.down_avg||0,vs.up_avg||0,1);
+  h+='<div style="margin-top:10px"><b>下げた日と上げた日の出来高</b>'
+    +'<div class="hb"><span>下げた日 '+(vs.down_n||0)+'日</span><div class="b"><span style="width:'+((vs.down_avg||0)/mxs*100)+'%;background:var(--dn)"></span></div><span class="num">'+ku(vs.down_avg)+'</span></div>'
+    +'<div class="hb"><span>上げた日 '+(vs.up_n||0)+'日</span><div class="b"><span style="width:'+((vs.up_avg||0)/mxs*100)+'%;background:var(--up)"></span></div><span class="num">'+ku(vs.up_avg)+'</span></div></div>';
+  h+='</div><div><b>信用残（週次）</b>';
+  if(ws.length){ h+='<table class="m"><thead><tr><th>週</th><th>買い残</th><th>前週比</th><th>売り残</th><th>倍率</th></tr></thead><tbody>'
+     +ws.map(w=>'<tr><td>'+w.date.slice(5).replace('-','/')+'</td><td>'+ku(w.long)+'</td><td>'+(has(w.d_long)?sg(w.d_long/1000,0,'千'):NA)+'</td><td>'+ku(w.short)+'</td><td>'+fx(w.ratio,1,'倍')+'</td></tr>').join('')+'</tbody></table>'
+     +(has(m.float_pct)?'<div class="kv"><span>買い残÷浮動株</span><b class="'+(m.float_pct>=10?'dn':'')+'">'+m.float_pct+'%</b></div>':'')
+     +'<div class="sub" style="margin-top:6px">倍率＝買い残÷売り残。日証金の貸借倍率とは別物。</div>'; }
+  else h+='<div class="sub">'+esc(m.reason||'データ無し')+'</div>';
+  const s=c.sector||{};
+  if(s.name) h+='<div class="kv"><span>同じ業種</span><b style="font-weight:500">'+esc(s.name)+'：きょう +'+s.thr+'%以上が '+s.hot+' / '+s.total+' 銘柄</b></div>';
+  return h+'</div></div></div>';
+}
+function secFunda(r){
+  const c=r.card||{}; let h='<div class="sec"><h3><span class="n">4</span>位置と財務</h3><div class="pos">'+String(c.pos||'').split('・').filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join('')+'</div>';
+  h+='<div class="fg"><div><div class="l">自己資本比率</div><div class="v">'+fx(r.eq,1,'%')+'</div></div><div><div class="l">営業利益率</div><div class="v">'+fx(r.opm,1,'%')+'</div></div>'
+    +'<div><div class="l">ROE</div><div class="v">'+fx(r.roe,1,'%')+'</div></div><div><div class="l">時価総額</div><div class="v">'+fx(r.cap,1,'億')+'</div></div>'
+    +'<div><div class="l">増益</div><div class="v">'+esc(r.trend||'—')+'</div></div><div><div class="l">直近5日安値</div><div class="v">'+yen(r.sl)+'</div></div>'
+    +'<div><div class="l">代金(20日平均)</div><div class="v">'+fx(r.to,1,'億')+'</div></div><div><div class="l">出来高(20日比)</div><div class="v">'+fx(r.vx,1,'倍')+'</div></div></div>';
+  if(r.tb) h+='<div style="margin-top:10px">'+tbChips(r.tb)+'</div>';
+  return h+'</div>';
+}
+function secEp(r){
+  const e=(r.card||{}).episodes||[]; let h='<div class="sec"><h3><span class="n">5</span>この銘柄の過去のS高 <span class="hint">参考のみ・予測には使わない</span></h3>';
+  if(!e.length) return h+'<div class="sub">過去2年に確定したエピソードは無い。</div></div>';
+  return h+'<table class="m"><thead><tr><th>S高日</th><th>その後の最大の押し</th><th>最大の押しから5営業日後</th></tr></thead><tbody>'
+    +e.map(x=>'<tr><td>'+x.d+'</td><td>'+fx(x.dd,1,'%')+'</td><td>'+sg(x.r5,1,'%')+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function secLog(r){
+  return '<div class="sec log"><h3><span class="n">6</span>判断を記録する <span class="hint">5営業日後の結果と自動で突き合わせる</span></h3>'
+   +'<label><input type="radio" name="act" value="buy" checked> 買う</label><label><input type="radio" name="act" value="skip"> 見送り</label>'
+   +'<input type="text" id="lg-why" placeholder="理由（例：材料が生きている・枯れ比6%・大引けで陽線）">'
+   +'<button class="ib" id="lg-copy">記録用の1行を作ってコピー</button><code id="lg-out"></code>'
+   +'<div class="sub" style="margin-top:6px">コピーした1行を GitHub の docs/data/decisions.json に貼る。</div></div>';
+}
+function openD(code){
+  const r=R.find(x=>x.c===code); if(!r) return; st.sel=code; st.tf='d';
+  const dw=document.getElementById('dw');
+  dw.innerHTML='<div class="dh"><div><h2>'+esc(r.n)+'</h2><span class="sub">'+esc(r.c)+' ・ '+esc(r.mk)+' ・ '+esc(r.sec||'')+'</span></div>'
+    +'<div class="sp"></div><div style="text-align:right"><div class="px">'+yen(r.px)+'</div>'+sg(r.chg,2,'%')+'</div>'
+    +'<button class="ib" id="d-prev" title="前の銘柄">←</button><button class="ib" id="d-next" title="次の銘柄">→</button><button class="ib" id="d-x">閉じる ✕</button></div>'
+    +'<div class="steps">'
+    +'<div class="step"><div class="l">ストップ高</div><div class="v">'+esc(r.sh)+'</div><div class="s">'+kindBd(r.shk)+' '+(r.since===0?'きょう':(has(r.since)?r.since+'日前':''))+'</div></div>'
+    +'<div class="step"><div class="l">S高後の高値</div><div class="v">'+yen(r.peak)+'</div><div class="s">'+esc(r.pkd||'')+'</div></div>'
+    +'<div class="step"><div class="l">いま（高値から）</div><div class="v">'+fx(r.dd,1,'%')+'</div><div class="s">'+yen(r.px)+' ・ '+(has(r.dp)?r.dp+'日経過':'')+'</div></div>'
+    +'<div class="step"><div class="l">出来高（S高日比）</div><div class="v">'+fx(r.dry,1,'%')+'</div><div class="s">5日平均 '+fx(r.dry5,1,'%')+'</div></div></div>'
+    +secMat(r)+secChart()+secSupply(r)+secFunda(r)+secEp(r)+secLog(r);
+  dw.classList.add('on'); document.getElementById('ov').classList.add('on'); dw.scrollTop=0;
+  drawCharts(r);
+  document.getElementById('d-x').onclick=closeD;
+  document.getElementById('d-prev').onclick=()=>step(-1);
+  document.getElementById('d-next').onclick=()=>step(1);
+  dw.querySelectorAll('.tfb button').forEach(b=>b.onclick=()=>{st.tf=b.dataset.tf;drawCharts(r);});
+  document.getElementById('lg-copy').onclick=()=>{
+    const act=dw.querySelector('input[name=act]:checked').value;
+    const t=JSON.stringify({date:D.date,code:r.c,action:act,reason:document.getElementById('lg-why').value.trim(),price:r.px})+',';
+    document.getElementById('lg-out').textContent=t;
+    if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(()=>{});
+  };
+  document.querySelectorAll('#tbody tr').forEach(tr=>tr.classList.toggle('sel',tr.dataset.c===code));
+}
+function closeD(){ document.getElementById('dw').classList.remove('on'); document.getElementById('ov').classList.remove('on'); }
+function step(d){ const i=cur.findIndex(x=>x.c===st.sel); if(i<0) return; const j=i+d; if(j>=0&&j<cur.length) openD(cur[j].c); }
+
+/* ---------- イベント ---------- */
+document.getElementById('tbody').addEventListener('click',e=>{ const tr=e.target.closest('tr[data-c]'); if(tr) openD(tr.dataset.c); });
+document.getElementById('thead').addEventListener('click',e=>{ const th=e.target.closest('th.s'); if(!th) return; const k=th.dataset.k;
+  if(st.sortK===k){ if(st.sortDir===1) st.sortDir=-1; else {st.sortK=null;st.sortDir=1;} } else {st.sortK=k;st.sortDir=1;} draw(); });
+[['seg-stage','stage'],['seg-kind','kind'],['seg-mkt','mkt']].forEach(p=>document.getElementById(p[0]).addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; st[p[1]]=b.dataset.v; draw(); }));
+document.querySelectorAll('.tg').forEach(e=>e.onclick=()=>{ st[e.dataset.k]=!st[e.dataset.k]; draw(); });
+document.getElementById('q').addEventListener('input',e=>{st.q=e.target.value.trim();draw();});
+document.getElementById('mcl').addEventListener('change',e=>{st.mcl=e.target.value;draw();});
+['ddmin','ddmax','dry'].forEach(id=>document.getElementById(id).addEventListener('input',draw));
+document.getElementById('reset').onclick=()=>{ Object.assign(st,{stage:'all',kind:'',mkt:'',mcl:'',q:'',man:false,noTb:false,noEarn:false,liq:false,sortK:null,sortDir:1});
+  ['q','ddmin','ddmax','dry'].forEach(id=>document.getElementById(id).value=''); document.getElementById('mcl').value=''; draw(); };
+document.getElementById('ov').onclick=closeD;
+document.addEventListener('keydown',e=>{ if(!document.getElementById('dw').classList.contains('on')) return;
+  if(e.target.tagName==='INPUT') return; if(e.key==='Escape') closeD(); if(e.key==='ArrowLeft') step(-1); if(e.key==='ArrowRight') step(1); });
+(function(){ const ms=[...new Set(R.map(r=>r.mcl))].sort();
+  document.getElementById('mcl').innerHTML='<option value="">すべて</option>'+ms.map(m=>'<option value="'+esc(m)+'">'+esc(m==='未'?'未入力':m)+'</option>').join('');
+  kpis(); draw(); if(D.open) openD(D.open); })();
+</script>
+</body></html>
