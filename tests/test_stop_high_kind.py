@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import screener as sc                                              # noqa: E402
 from test_screener_render import (build_records, render_to_tmp,    # noqa: E402
-                                  parse_rows, synth_bars, FakeJQ, TARGET)
+                                  parse_rows, row_js, synth_bars, FakeJQ, TARGET)
 from test_screener_core import weekdays_back                       # noqa: E402
 
 
@@ -134,16 +134,17 @@ def _records_with_kinds():
     return recs
 
 
-def test_column_exists_right_of_stop_high_date():
+def test_kind_badge_sits_right_under_stop_high_date():
+    """S高種別は「ストップ高」の列のセルで、S高日のすぐ下に出す
+    （白カード型で列をまとめた・2026-12-02。旧版は「ストップ高日」の右隣の列）。"""
     recs = _records_with_kinds()
     html, _ = render_to_tmp(recs)
     i = html.index("const COLS = ")
     cols = html[i:html.index("];", i)]
-    assert "'S高種別'" in cols
-    # 「ストップ高日」の直後であること
-    order = [ln for ln in cols.splitlines() if "{k:'" in ln]
-    keys = [ln.split("k:'")[1].split("'")[0] for ln in order]
-    assert keys.index("sk") == keys.index("sh") + 1, keys
+    assert "{k: 'since', t: 'ストップ高'," in cols
+    cell = ("'<td><span class=\"big\">' + (has(r.sh) ? esc(md(r.sh)) : NAH) + '</span> <span class=\"sub\">'"
+            " + esc(stageText(r)) + '</span><br>' + kindBd(r.sk) + '</td>'")
+    assert cell in row_js(html), "S高日 → 日数 → 種別バッジ が同じセルに並ぶ"
 
 
 def test_payload_carries_kind_and_renders_badge():
@@ -152,9 +153,10 @@ def test_payload_carries_kind_and_renders_badge():
     rows = parse_rows(html)
     got = sorted([r["sk"] for r in rows], key=lambda v: (v is None, v))
     assert got == sorted([sc.SH_STICK, sc.SH_TOUCH, None], key=lambda v: (v is None, v))
-    js = html[html.index("function cellHtml"):html.index("function cmp")]
-    assert "v === SH_STICK ? 'k-stick' : 'k-touch'" in js, "種別で class を出し分けている"
-    assert "class=\"skind " in js
+    js = html[html.index("function kindBd(k)"):html.index("function matBd(m)")]
+    assert "(k === SH_STICK ? 'k-stick' : 'k-touch')" in js, "種別で class を出し分けている"
+    assert "'<span class=\"bd '" in js
+    assert "if (!has(k)) return NAH;" in js, "欠損は「—」（「一時」に倒さない）"
     for r in latest["candidates"]:
         assert "sh_kind" in r
     # 欠損は「—」（「一時」に倒さない）
@@ -165,23 +167,26 @@ def test_badge_colours_are_not_good_bad():
     """緑=良い/赤=悪い を示唆しない同系色であること。"""
     recs = _records_with_kinds()
     html, _ = render_to_tmp(recs)
-    i = html.index(".skind{")
-    css = html[i:i + 260]
-    assert "#39506b" in css and "#2b3440" in css, css
-    for banned in ("#3fb950", "#f85149"):      # 既存の 良い/悪い 配色
+    rules = [ln for ln in html.splitlines() if ln.startswith((".k-stick{", ".k-touch{"))]
+    css = "\n".join(rules)
+    assert ".k-stick{background:#e8ebfb;color:#3d4aa8}" in css, css       # 同系色（青灰）
+    assert ".k-touch{background:#f1f1f6;color:#6b6f8c;border:1px dashed #b9bcd6}" in css, css
+    # このページの上げ下げの色（--up/--dn）と、旧版の 良い/悪い 配色
+    for banned in ("#0a8a5c", "#d8442f", "#3fb950", "#f85149"):
         assert banned not in css, f"優劣を示唆する色が入っている: {banned}"
 
 
 def test_filter_exists_and_defaults_to_all():
     recs = _records_with_kinds()
     html, _ = render_to_tmp(recs)
-    assert 'id="f-sk"' in html
-    assert "const sk = val('f-sk');\n  if (sk && r.sk !== sk) return false;" in html
-    assert "fillSelect('f-sk', sks, 'すべて');" in html
-    # 既定値を持たない＝絞らない
-    assert '<label>S高種別 <select id="f-sk"></select></label>' in html
-    assert "'f-sk'," in html.split("].forEach(function (id) {")[0], "入力イベントに繋いでいる"
-    assert "['f-mkt', 'f-sk', 'f-mcl']" in html, "リセットで戻る"
+    assert '<span class="lb">S高の種別</span><span class="seg" id="seg-kind"></span>' in html
+    assert "if (st.kind && r.sk !== st.kind) return false;" in html
+    assert "seg('seg-kind', [['', 'すべて', ROWS.length]].concat(ks.map(function (k) {" in html
+    # 既定値を持たない＝絞らない（「すべて」の状態で始まる）
+    assert "const st = {stage: 'all', kind: ''," in html
+    assert "[['seg-stage', 'stage'], ['seg-kind', 'kind'], ['seg-mkt', 'mkt']].forEach" in html, \
+        "クリックに繋いでいる"
+    assert "Object.assign(st, {stage: 'all', kind: '', mkt: ''," in html, "リセットで戻る"
 
 
 def test_default_sort_unchanged():
@@ -190,14 +195,16 @@ def test_default_sort_unchanged():
     html, latest = render_to_tmp(recs)
     shs = [r["sh_date"] for r in latest["candidates"]]
     assert shs == sorted(shs, reverse=True)
-    assert "let sortKey = 'sh', sortDir = -1, userSorted = false;" in html
+    assert "sortK: null, sortDir: 1, sel: null, tf: 'd'};" in html
+    assert "if (st.sortK) cur = cur.slice().sort(cmp);" in html, "見出しを押すまで並べ替えない"
     assert [r["c"] for r in parse_rows(html)] == [r["code"] for r in latest["candidates"]]
 
 
 def test_note_line_added_without_the_forbidden_word():
     recs = _records_with_kinds()
     html, _ = render_to_tmp(recs)
-    note = html[html.index('<div class="note">'):html.index("</div>\n\n<script>")]
+    i0 = html.index('<div class="note">')
+    note = html[i0:html.index("</div>", i0)]            # 注記の全文（中に div は入れていない）
     # 文そのものを見る（ラベルだけ残して本文が壊れても落ちるように）
     for frag in ("<b>S高種別</b> = S高日の終値が当日高値と同値なら",
                  "「張り付き」", "下回れば", "「一時」", "（生値の H/C で判定）",
@@ -212,7 +219,7 @@ def test_note_line_added_without_the_forbidden_word():
 # V2-4. フィルタの件数（JS の passes と同じ規則を Python で再現して確かめる）
 # ----------------------------------------------------------------------
 def _passes_kind(rows, sk):
-    """_TABLE_JS の passes() の S高種別部分と同じ規則。"""
+    """_TABLE_JS の passes() の S高種別部分（`if (st.kind && r.sk !== st.kind) return false;`）と同じ規則。"""
     return [r for r in rows if not sk or r["sk"] == sk]
 
 

@@ -293,20 +293,39 @@ def test_card_payload_is_populated():
 
 
 def test_card_html_sections_and_notes():
+    """カードは右から出るパネル（白カード型・2026-12-02）。4コマ → ①材料 ②チャート ③需給
+    ④位置と財務 ⑤過去のS高 ⑥判断の記録 の順。旧カードの節の中身はどれかの節に全部ある。"""
     rec, _ = _records_with_margin()
     html, _ = render_to_tmp([rec])
-    for must in ("<div id=\"card\"></div>", "function renderCard(code)",
-                 "function openRow(code)", "id=\"cVol\"",
-                 "材料（手入力）", "信用残（週次・金曜時点）", "出来高（S高日=100）",
-                 "セクター連動・過去の類似局面", "位置とファンダ（一覧から移動）"):
+    for must in ('<aside id="dw" aria-hidden="true" aria-label="銘柄カード"></aside>',
+                 "function renderCard(code)", "function openRow(code)",
+                 "stepTile('ストップ高'", "stepTile('S高後の高値'", "stepTile('いま（高値から）'",
+                 "stepTile('出来高（S高日比）'",
+                 '<span class="n">1</span>材料 ', '<span class="n">2</span>チャート ',
+                 '<span class="n">3</span>需給 ', '<span class="n">4</span>位置と財務',
+                 '<span class="n">5</span>この銘柄の過去のS高 ', '<span class="n">6</span>判断を記録する ',
+                 # 旧カードの節（材料（手入力）／信用残／出来高／セクター連動・過去の類似局面／位置とファンダ）の中身
+                 "（手入力）", "信用残（週次・金曜時点）", "出来高（S高日=100）",
+                 "下げた日と上げた日の平均出来高", "33業種", "同業種で当日 +", "過去2年に完了したS高エピソードなし"):
         assert must in html, must
-    # 仕様で要求された注記
+    order = [html.index(f'<span class="n">{n}</span>') for n in range(1, 7)]
+    assert order == sorted(order), "節は読む順に並べる"
+    j = html.index("function renderCard(code)")
+    body = html[j:html.index("\nfunction openRow", j)]
+    assert ("secMat(r, c) + secChart() + secSupply(r, c) + secFunda(r, c) + secEp(r, c)"
+            " + secDecision(code, r.c)") in body
+    # 仕様で要求された注記（旧カードの文をそのまま残す）
     assert "日証金の貸借倍率とは別物" in html
     assert "参考のみ・予測に使わない" in html
     assert "「枯れている＝買い」ではない" in html
-    # 一覧から層Bへ移した項目がカード側にある
+    for must in ("前日比ちょうど0の日はどちらにも数えない", "週次データは基準日の翌週に公表されるので、当日の需給ではない",
+                 "<b>10%以上で⚠・25%以上で⚠強</b>", "1週ちょうど前の週がある場合だけ出す",
+                 "同業種の本数は全市場の同じ33業種で、自分自身を除いた母数", "件数が少なく、地合いも違う",
+                 "材料の中身はJ-Quants非配信。TDnet/EDINET で確認して手入力する。"):
+        assert must in html, must
+    # 一覧から層Bへ移した項目がカード側にある（時価総額も一覧からカードへ移した）
     for k in ("自己資本比率", "営業利益率", "ROE", "増益", "出来高倍(20日平均比)",
-              "P.O. / MACD", "逆指値目安(直近5日安値)"):
+              "P.O. / MACD", "直近5日安値（終値）", "時価総額"):
         assert k in html, k
     data = json.loads(html[html.index("const DATA = ") + len("const DATA = "):
                            html.index(";\nconst ROWS")])
@@ -375,7 +394,11 @@ def test_card_survives_empty_manual_and_missing_data():
         assert c["material"] == "" and c["material_class"] == sc.MATERIAL_UNSET
         assert c["margin"]["weeks"] == [] and c["margin"]["reason"] == "データ無し"
     html, _ = render_to_tmp(recs)
-    assert "未入力（manual/&lt;code&gt;.yaml に material を書く）" in html
+    # 材料が無ければ未入力の枠（どのファイルに何を書けば出るか）を出す
+    assert "未入力。TDnet・株探などで材料を確認して <b>manual/' + esc(r.c)" in html
+    assert "'.yaml</b> の material に書くと、ここと一覧に出る。</div>';" in html
+    # 信用残が無ければ「—（理由）」
+    assert "h += '<div class=\"unset\">' + NA + '（' + esc(m.reason || '取得不可') + '）</div>';" in html
 
 
 def test_card_html_is_escaped():

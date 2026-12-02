@@ -133,16 +133,33 @@ def test_auto_judgement_is_gone():
 # ----------------------------------------------------------------------
 # 列の入れ替え（層A に残す / 層Bへ移す）
 # ----------------------------------------------------------------------
+def row_js(html):
+    """一覧の1行を組み立てる JS（rowHtml）の本体。"""
+    j = html.index("function rowHtml(r)")
+    return html[j:html.index("\nfunction cmp(", j)]
+
+
 def test_layer_a_columns():
+    """一覧は9列（白カード型・2026-12-02）。旧16列の値は、まとめた列のセルの中に全部残す。"""
     recs, _ = build_records()
     html, _ = render_to_tmp(recs)
     i = html.index("const COLS = ")
     cols = html[i:html.index("];", i)]
-    for must in ("ストップ高日", "高値から(日)", "高値から(%)", "枯れ比 当日",
-                 "枯れ比 5日平均", "代金20日(億)", "決算まで(営業日)", "材料分類", "タブー"):
-        assert must in cols, must
-    for moved in ("P.O.", "MACD", "出来高倍", "自己資本", "増益", "逆指値目安"):
+    titles = re.findall(r"t: '([^']+)'", cols)
+    assert titles == ["銘柄", "ストップ高", "S高後の値動き", "高値から", "出来高の枯れ",
+                      "代金(20日)", "株価", "材料・決算", "注意"], titles
+    for moved in ("P.O.", "MACD", "出来高倍", "自己資本", "増益", "逆指値目安", "時価総額"):
         assert moved not in cols, f"{moved} は層Bへ移す（一覧には出さない）"
+    # 旧16列（コード/銘柄/市場/ストップ高日/S高種別/高値から(日)/高値から(%)/枯れ比 当日/
+    # 枯れ比 5日平均/代金/株価/前日比/決算まで/材料分類/タブー）の値がセルの中にある。
+    # 時価総額だけはカードの「位置と財務」へ移した（下の test_card_html_sections_and_notes）
+    js = row_js(html)
+    for ref in ("esc(r.dn || r.n)", "esc(r.c) + ' ・ ' + esc(r.mk)", "esc(r.sec)",
+                "esc(md(r.sh))", "esc(stageText(r))", "kindBd(r.sk)", "spark(r)",
+                "fx(r.dd, 1, '%')", "(has(r.dp) ? r.dp + '日' : NA)", "pct(r.dry)",
+                "5日平均 ' + pct(r.dry5)", "Number(r.to).toFixed(1) + '億", "yen(r.p)",
+                "sg(r.ch, 2, '%')", "matBd(r.mcl)", "earnHtml(r)", "tbCell(r)"):
+        assert ref in js, ref
 
 
 def test_rows_payload_shape_and_values():
@@ -176,8 +193,15 @@ def test_row_codes_match_chart_keys():
     data = json.loads(html[html.index("const DATA = ") + len("const DATA = "):
                            html.index(";\nconst ROWS")])
     assert {r["rc"] for r in rows} == set(data)
-    assert "openRow(\\'' + r.rc + '\\')" in html
-    assert "function openRow(code) { showChart(code); renderCard(code); }" in html
+    # 行は data-rc（生コード）で識別し、tbody へのクリックの委任で openRow に渡す
+    assert "'<tr data-rc=\"' + esc(r.rc) + '\"" in row_js(html)
+    assert "const tr = e.target.closest('tr[data-rc]');\n    if (tr) openRow(tr.getAttribute('data-rc'));" in html
+    j = html.index("function openRow(code) {")
+    body = html[j:html.index("\n}", j)]
+    assert "renderCard(code);" in body and "drawCharts(code, st.tf, row(code).pk);" in body
+    # カードもチャートも DATA[code]（code=生コード）を引く
+    assert "const c = (DATA[code] && DATA[code].card) || {};" in html
+    assert "const d = DATA[code] || {}, ch = d.chart || {}, rows = ch[tf] || [];" in html
 
 
 def test_default_sort_is_shdate_desc_then_dry_asc():
@@ -189,7 +213,9 @@ def test_default_sort_is_shdate_desc_then_dry_asc():
     assert shs == sorted(shs, reverse=True)
     # 画面の初期表示順は Python 側の並びそのまま（ヘッダを押すまで JS は並べ替えない）
     assert [r["c"] for r in parse_rows(html)] == order
-    assert "userSorted ? ROWS.filter(passes).sort(cmp) : ROWS.filter(passes)" in html
+    assert "sortK: null, sortDir: 1, sel: null, tf: 'd'};" in html, "初期状態は並べ替えなし"
+    assert ("cur = ROWS.filter(passes);\n"
+            "  if (st.sortK) cur = cur.slice().sort(cmp);") in html
     # 同じS高日なら枯れ比が低い方が先
     same = [dict(recs[0]), dict(recs[0])]
     same[0]["code"], same[0]["raw_code"], same[0]["dry_pct"] = "X1", "X10", 80.0
@@ -219,9 +245,18 @@ def test_none_renders_as_em_dash_not_zero():
     html, _ = render_to_tmp([r])
     rows = parse_rows(html)
     assert rows[0]["dd"] is None and rows[0]["dry"] is None and rows[0]["to"] is None
-    # 描画側: null は NA、0 は 0 として出す（cellHtml の分岐）
+    # 描画側: null/undefined/空文字 は NA、0 は 0 として出す（has() の分岐）
     assert "const NA = \"—\";" in html
-    assert "if (na) { txt = (col.k === 'mcl') ? MATERIAL_UNSET : NA;" in html
+    assert "function has(v) { return v !== null && v !== undefined && v !== ''; }" in html
+    assert "function fx(v, nd, suf) { return has(v) ? Number(v).toFixed(nd) + (suf || '') : NAH; }" in html
+    assert "return has(v) ? Number(v).toFixed(Math.abs(v) < 10 ? 1 : 0) + '%' : NAH;" in html
+    assert "const NAH = '<span class=\"na\">' + NA + '</span>';" in html
+    # バーは値が無ければ幅0（0% の長さで描かない）
+    js = row_js(html)
+    assert "const ddw = has(r.dd) ? Math.min(100, Math.abs(r.dd) / 60 * 100) : 0;" in js
+    assert "const dw = has(r.dry) ? Math.min(100, r.dry) : 0;" in js
+    # 材料分類が未入力なら「未入力」（手入力待ち）で、「—」とは出し分ける
+    assert "if (!m || m === MATERIAL_UNSET) return '<span class=\"bd m-none\">未入力</span>';" in html
     assert "「—」はデータ取得不可・算出不能" in html
 
 
@@ -238,8 +273,13 @@ def test_taboo_has_three_states():
     assert by[a["code"]]["tbh"] is None
     assert by[b["code"]]["tbh"] is False
     assert by[c["code"]]["tbh"] is True and "自己資本比率" in by[c["code"]]["tb"]
-    assert "if (r.tbh === null || r.tbh === undefined) return '<td class=\"na\">' + NA" in html
-    assert "if (!r.tbh) return '<td></td>';" in html
+    assert ("if (r.tbh === null || r.tbh === undefined) return '<td class=\"c-wr na\" "
+            "title=\"財務データが取れていない\">' + NA + '</td>';") in html
+    assert "if (!r.tbh) return '<td class=\"c-wr\"></td>';" in html
+    assert "return '<td class=\"c-wr\">' + tbChips(r) + '</td>';" in html
+    # 該当は短い表示（全文は title）。理由の文そのもの（tb）は変えない
+    assert by[c["code"]]["tbs"] == [["自己資本 20.0%", "自己資本比率20.0%≤30.0%"]]
+    assert by[a["code"]]["tbs"] == [] and by[b["code"]]["tbs"] == []
 
 
 def test_zero_is_not_treated_as_missing():
@@ -259,12 +299,20 @@ def test_zero_is_not_treated_as_missing():
 def test_filters_exist_and_default_to_no_narrowing():
     recs, _ = build_records()
     html, _ = render_to_tmp(recs)
-    for fid in ("f-mkt", "f-ddmin", "f-ddmax", "f-dry", "f-to", "f-mcl", "f-earn", "f-q"):
+    for fid in ("seg-stage", "seg-kind", "seg-mkt", "f-ddmin", "f-ddmax", "f-dry", "f-to",
+                "f-earnd", "f-mcl", "f-q", "f-reset"):
         assert f'id="{fid}"' in html, fid
+    for k in ("man", "noTb", "noEarn", "liq"):           # トグル4つ。既定はどれも切
+        assert f'<span class="tg" data-k="{k}" role="button" tabindex="0" aria-pressed="false">' in html, k
     # 既定値が空＝絞らない。placeholder はあってよいが value は持たせない
-    assert 'id="f-ddmin" step="1" placeholder="下限"' in html
-    assert 'id="f-dry" step="5" placeholder="%"' in html
-    assert 'id="f-earn"> 決算まで' in html and 'checked' not in html.split('id="f-earn"')[1][:20]
+    assert 'id="f-ddmin" step="1" placeholder="下限">' in html
+    assert 'id="f-ddmax" step="1" placeholder="上限">' in html
+    assert 'id="f-dry" step="5" placeholder="%">' in html
+    assert 'id="f-to" step="0.5" min="0" placeholder="1">' in html
+    assert 'id="f-earnd" step="1" min="0" placeholder="5">' in html
+    assert "const st = {stage: 'all', kind: '', mkt: '', mcl: '', q: '', man: false, noTb: false,\n" \
+           "            noEarn: false, liq: false," in html, "JS の初期状態も絞らない"
+    assert '<details class="more"><summary>' in html, "ゲート OFF なら「数値で絞る」は閉じたまま"
     assert "既定フィルタは <b>OFF</b>" in html
     assert "backtest_dip.py" in html and "B群ゲート" in html
 
@@ -281,6 +329,10 @@ def test_default_filter_actually_narrows_when_gate_enabled():
     assert 'id="f-ddmin" step="1" placeholder="下限" value="-20"' in html
     assert 'id="f-ddmax" step="1" placeholder="上限" value="-10"' in html
     assert 'id="f-dry" step="5" placeholder="%" value="30"' in html
+    # 値を入れた折りたたみは開いて出す（閉じたまま絞って「件数が少ない」と思わせない）
+    i = html.index('<details class="more" open>')
+    box = html[i:html.index("</details>", i)]
+    assert 'value="-20"' in box and "既定フィルタは <b>ON</b>" in box
     # OFF のときは value を持たない＝絞らない
     off, _ = render_to_tmp(recs, dict(sc.DEFAULT_CRITERIA))
     assert 'id="f-ddmin" step="1" placeholder="下限">' in off
@@ -300,6 +352,8 @@ def test_dropped_count_is_shown_and_recorded():
     finally:
         shutil.rmtree(d)
     assert "解析失敗 7件" in html
+    i = html.index('<div class="card head">')
+    assert "解析失敗 7件</b>（APIエラー等で一覧から欠落）" in html[i:html.index("</div>", i)], "見出しのカードに出す"
     assert latest["dropped"] == 7
     html0, latest0 = render_to_tmp(recs)
     assert "解析失敗" not in html0 and latest0["dropped"] == 0
@@ -317,24 +371,43 @@ def test_latest_json_has_no_chart_series():
 
 
 # ----------------------------------------------------------------------
-# V1-2. チャート（凍結）が従来どおり
+# V1-2. チャート: 2026-12-02 に Chart.js（CDN）から素の SVG に置き換えた（本人承認で凍結を解除）。
+# 出す内容（日足/週足・ローソク足・5/25/75本線・MACD・RCI9/26）は減らしていないことを確かめる
 # ----------------------------------------------------------------------
 def test_chart_block_is_intact():
+    """名前は凍結していた頃のまま（依頼書が名前で指している）。中身は「SVG で、出す内容が減っていない」の確認。"""
     recs, _ = build_records()
     html, _ = render_to_tmp(recs)
-    for must in ("function showChart(code, tf)", "id=\"cPrice\"", "id=\"cMacd\"", "id=\"cRci\"",
-                 "onclick=\"setTf('d')\"", "onclick=\"setTf('w')\"",
-                 "line('MA5','ma5',rows,", "line('MA25','ma25',rows,", "line('MA75','ma75',rows,",
-                 "line('RCI9','rci9',rows,", "line('RCI26','rci26',rows,",
-                 "チャートデータ不足（新規上場等）", "cdn.jsdelivr.net/npm/chart.js@4"):
+    for must in ("function drawCharts(code, tf, peak)", "function candle(rows, shi, peak, W)",
+                 "function sub(rows, W, lines, bar, rng, guides)",
+                 # 日足／週足の切替
+                 '<button type="button" data-tf="d">日足</button><button type="button" data-tf="w">週足</button>',
+                 # ローソク足（上げ=緑・下げ=赤）と 5/25/75本線
+                 "const col = c >= o ? CHART_UP : CHART_DN",
+                 "const MA_COLS = [['ma5', '#e39a1c'], ['ma25', '#3d7fd6'], ['ma75', '#9b6ad6']];",
+                 # MACD（MACD・シグナル・ヒストグラム）
+                 "sub(rows, W, [[K.macd, '#e39a1c'], [K.sig, '#d8442f']], K.hist, null, [0])",
+                 # RCI9/26（-100〜100・目安線 -80/0/80）
+                 "sub(rows, W, [[K.rci9, '#e39a1c'], [K.rci26, '#3d7fd6']], null, [-100, 100], [-80, 0, 80])",
+                 # S高日の帯と「S高後の高値」の線は日足だけ
+                 "candle(rows, tf === 'd' ? d.shd : null, tf === 'd' ? peak : null, W)",
+                 "チャートデータ不足（新規上場等）"):
         assert must in html, must
+    for banned in ("cdn.jsdelivr", "chart.js", "new Chart(", "<canvas", "showChart("):
+        assert banned not in html, banned
+    assert f"const CHART_KEYS = {json.dumps(sc.CHART_KEYS)};" in html
     data = json.loads(html[html.index("const DATA = ") + len("const DATA = "):
                            html.index(";\nconst ROWS")])
     assert set(data) == {"13010", "338A0", "99970"}, "DATA のキーは生コード(raw_code)"
     assert data["13010"]["chart"]["d"] and data["13010"]["chart"]["w"]
-    pt = data["13010"]["chart"]["d"][-1]
-    assert set(pt) >= {"d", "o", "h", "l", "c", "ma5", "ma25", "ma75",
-                       "macd", "sig", "hist", "rci9", "rci26"}
+    # 1本は CHART_KEYS の順の配列。build_series の出力（dict）を詰めただけで値は同じ
+    by = {r["raw_code"]: r for r in recs}
+    for raw, v in data.items():
+        for tf in ("d", "w"):
+            pts = by[raw]["chart"][tf]
+            assert all(set(p) == set(sc.CHART_KEYS) for p in pts), "build_series のキーが CHART_KEYS と同じ"
+            assert [dict(zip(sc.CHART_KEYS, row)) for row in v["chart"][tf]] == pts, (raw, tf)
+    assert len(data["13010"]["chart"]["d"]) == sc.CHART_POINTS, "日足の本数は従来どおり CHART_POINTS"
 
 
 def test_empty_chart_for_short_history():
@@ -350,6 +423,9 @@ def test_empty_chart_for_short_history():
     assert rec["chart"] == []
     html, _ = render_to_tmp([rec])
     assert "チャートデータ不足（新規上場等）" in html
+    data = json.loads(html[html.index("const DATA = ") + len("const DATA = "):
+                           html.index(";\nconst ROWS")])
+    assert data["12340"]["chart"] == {} and data["12340"]["shd"] is None
 
 
 # ----------------------------------------------------------------------
@@ -446,6 +522,14 @@ def test_note_contains_required_disclosures():
                  "祝日未対応", "【推測】"):
         assert must in html, must
     assert "合成スコア・総合判定は置かない" in html
+    # 全文は折りたたみ「読み方と注意（全文）」の中。画面の上には要約2行（.legend）だけ
+    i = html.index('<details class="notefull"><summary>読み方と注意（全文）</summary>')
+    full = html[i:html.index("</details>", i)]
+    for must in ("投資助言ではない", "翌営業日発表分しか返さない限定フィード", "【推測】",
+                 "合成スコア・総合判定は置かない"):
+        assert must in full, must
+    j = html.index('<div class="legend">')
+    assert j < i and "良し悪しの判定ではない" in html[j:i]
 
 
 def test_empty_records_render():
