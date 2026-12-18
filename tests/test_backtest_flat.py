@@ -306,6 +306,18 @@ def test_conclusion_html_escapes_and_keeps_three_items_and_three_tiles():
     assert "有利さがある" not in h
 
 
+def test_naive_check_rounds_ratios_to_the_same_digits_and_needs_equal_counts():
+    naive = dict(waves=8195, waves_valid=6905, re60=0.2836, state_days=354698, state_days_valid=298213)
+    pipe = dict(waves=8195, waves_valid=6905, re60=0.28358, state_days=354698, state_days_valid=298213)
+    assert bf.naive_matches(naive, pipe)                     # 小数4桁と5桁＝4桁に丸めて同じ
+    assert bf.naive_matches(dict(naive, re60=0.28358), dict(pipe, re60=0.2836))
+    assert not bf.naive_matches(naive, dict(pipe, re60=0.28349))   # 4桁に丸めると 0.2835
+    assert not bf.naive_matches(naive, dict(pipe, waves=8196))     # 件数が違えば不一致
+    assert not bf.naive_matches(naive, dict(pipe, state_days_valid=298212))
+    assert not bf.naive_matches(naive, dict(pipe, re60=None))
+    assert bf.naive_matches(dict(naive, re60=None), dict(pipe, re60=None))
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for fn in fns:

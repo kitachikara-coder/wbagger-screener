@@ -17,6 +17,7 @@ API キーは環境変数 JQUANTS_API_KEY から読む（コード・ログに�
 投資助言ではない。最終判断・発注は本人が行う。
 """
 
+import numbers
 import os
 import sys
 import json
@@ -828,6 +829,36 @@ def analyze_raw(df, s_: int, e_: int) -> Dict[str, Any]:
     return fp.analyze(h, l, c, ev)
 
 
+NAIVE_KEYS = ("waves", "waves_valid", "re60", "state_days", "state_days_valid")
+
+
+def _decimals(x: float) -> int:
+    """小数の桁数（丸めた値の repr から）。指数表記なら比べる桁を落とさない側に 12。"""
+    s = repr(float(x))
+    if "e" in s or "E" in s:
+        return 12
+    return len(s.split(".")[1]) if "." in s else 0
+
+
+def naive_matches(naive: Dict[str, Any], pipe: Dict[str, Any], keys=NAIVE_KEYS) -> bool:
+    """別の書き方と本体の突き合わせ。件数は完全一致、割合は桁数の少ない方に両方を丸めてから比べる
+    （別の書き方は小数4桁・本体の再発率は小数5桁で持つ）。"""
+    for k in keys:
+        a, b = naive.get(k), pipe.get(k)
+        if a is None or b is None:
+            if not (a is None and b is None):
+                return False
+            continue
+        if isinstance(a, numbers.Integral) and isinstance(b, numbers.Integral):
+            if int(a) != int(b):
+                return False
+            continue
+        n = min(_decimals(a), _decimals(b))
+        if round(float(a), n) != round(float(b), n):
+            return False
+    return True
+
+
 def check_naive(P, days) -> Dict[str, Any]:
     """関数（flat_pattern）を使わない素朴な書き方で、S高・主の定義の 第1波の数・60営業日の再発率・状態の日数を数える。"""
     n_waves = n60 = hit60 = n_state = 0
@@ -1444,7 +1475,7 @@ def analyze_all(pop_csv: str, out_json: str, out_html: str) -> Dict[str, Any]:
     naive["pipeline"] = dict(waves=allp["waves"], waves_valid=S_sh["valid"]["waves"],
                              re60={r["N"]: r for r in allp["recurrence"]}[60]["rate"],
                              state_days=allp["groups"]["state"]["n"], state_days_valid=S_sh["valid"]["groups"]["state"]["n"])
-    naive["match"] = all(naive[k] == naive["pipeline"][k] for k in ("waves", "waves_valid", "re60", "state_days", "state_days_valid"))
+    naive["match"] = naive_matches(naive, naive["pipeline"])
     checks = dict(naive=naive, lookahead=check_lookahead(df, P, days, codes), hand=check_hand(res_sh, codes, days))
     run_cache.clear()
     del res_sh
