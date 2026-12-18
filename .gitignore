@@ -3,3 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# 平行線パターンの長期検証（backtest_flat.py）の日足・銘柄一覧のキャッシュ。
+# 株価の生データなのでコミットしない（公開リポジトリ）
+/data/flat_cache/
