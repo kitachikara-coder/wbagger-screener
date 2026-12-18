@@ -240,6 +240,72 @@ def test_raw_bars_are_cached_in_an_ignored_folder():
     assert bf.CACHE == os.path.join(ROOT, "data", "flat_cache")
 
 
+def _concl_out(fail=(), e_t=0.48, e=0.00094, ref=(-0.00031, -0.11), share=0.52112, layer_t=(9.0, 1.92, -0.76, -3.66)):
+    """先頭の「結論」に要る値だけの集計（実際の値に近い形）。"""
+    ok = {k: k not in fail for k in "abcdef"}
+    J = dict(a=dict(ok=ok["a"], diff=0.00297, t=3.63, months=99),
+             b=dict(ok=ok["b"], first=0.00417, first_t=3.25, second=0.00185, second_t=1.8),
+             c=dict(ok=ok["c"], diff=0.00199, n=5276, t=1.27),
+             d=dict(ok=ok["d"], cells={k: dict(diff=0.003, t=3.1) for k in ("w0.10", "w0.20", "n10", "n20", "r1/3", "r2/3")}),
+             e=dict(ok=ok["e"], diff=e, t=e_t, n=38978),
+             f=dict(ok=ok["f"], sh=0.00297, up=0.00207, up_t=2.95))
+    J["all_ok"] = all(ok.values())
+    rec = lambda r, b: [dict(N=60, rate=r, base=b, waves=1)]
+    labels = ["0.1億未満", "0.1〜0.3億", "0.3〜1億", "1億以上"]
+    diffs = [0.008, 0.0025, -0.0033, -0.0095]
+    sh = dict(valid=dict(period=["2016-12-19", "2025-06-30"], recurrence=rec(0.28813, 0.15062), second=dict(share=share),
+                         layers={"代金": [dict(label=l, diff=d, diff_t=t) for l, d, t in zip(labels, diffs, layer_t)]}),
+              ref=dict(period=["2025-07-01", "2026-12-11"], diffs={"B0": {"brr": dict(diff=ref[0], t=ref[1])}}))
+    return dict(judge=J, sh=sh, up10=dict(valid=dict(recurrence=rec(0.41248, 0.2801))))
+
+
+def test_conclusion_text_comes_from_the_aggregates():
+    c = bf.conclusion(_concl_out())
+    (n1, h1, l1), (n2, h2, l2), (n3, h3, l3) = c["items"]
+    assert h1 == "ストップ高後の急騰再発は多い"
+    assert l1[0] == "S高した銘柄の 28.8% が、60営業日以内にもう一度S高する（全銘柄では 15.1%）。"
+    assert "急騰した銘柄の 41.2% がもう一度急騰する（全銘柄では 28.0%）" in l1[1]
+    assert l1[2] == "再S高の約半分（52.1%）は「急落→平行線」を経ている。"
+    assert h2 == "平行線の間に買うと、計算上は全銘柄よりわずかに良い"
+    assert l2 == ["1回の売買あたり +0.30ポイント（50万円なら約1,500円の差）。事前に決めた6つの条件はすべて満たした。"]
+    assert h3 == "ただし、売買しやすい銘柄では差が無い"
+    assert l3 == ["差が出たのは1日の売買代金（20日平均）が1,000万円未満の銘柄。1億円以上では +0.09ポイント（誤差の範囲）。",
+                  "直近17か月も -0.03ポイントで差が無い。"]
+    assert [t["v"] for t in c["tiles"]] == ["6/6", "+0.30pt", "+0.09pt"]
+    # t が2以上＝その条件の値（(b) は前半・後半、(d) は6通り、(f) は両方の定義）がすべて t ≥ 2
+    assert c["n_sig"] == 3 and c["below"] == ["(b) 後半", "(c)", "(e)"]
+    assert c["tiles"][0]["label"] == "事前の6条件（うち t が2以上は3つ・2に届かないのは (b) 後半・(c)・(e)）"
+    assert c["tiles"][2]["label"] == "代金1億円以上（差があるとは言えない）"
+
+
+def test_conclusion_text_when_conditions_fail_or_t_is_large():
+    c = bf.conclusion(_concl_out(fail=("b", "e")))
+    _, h2, l2 = c["items"][1]
+    assert h2 == "平行線の間に買っても、有利さは確認できない"
+    assert l2[0].endswith("事前に決めた6つの条件のうち 2個を満たさなかった＝有利さは確認できない。")
+    assert c["tiles"][0]["v"] == "4/6"
+    c = bf.conclusion(_concl_out(e=0.004, e_t=2.4, ref=(0.006, 2.5)))
+    _, h3, l3 = c["items"][2]
+    assert h3 == "売買しやすい銘柄でも差がある"
+    assert l3[0].endswith("1億円以上でも +0.40ポイント（t +2.40）。") and l3[1] == "直近17か月は +0.60ポイント（t +2.50）。"
+    assert c["tiles"][2]["label"] == "代金1億円以上（t +2.40）"
+    c = bf.conclusion(_concl_out(e=-0.004, e_t=-2.4, ref=(-0.006, -2.5)))
+    _, h3, l3 = c["items"][2]
+    assert h3 == "ただし、売買しやすい銘柄では全銘柄より悪い" and l3[1] == "直近17か月は -0.60ポイント（t -2.50）。"
+    # 売買代金の層: 下から2つが t ≥ 2 なら 3,000万円未満・1つも無ければそう書く・約半分から外れたら割合だけ
+    c = bf.conclusion(_concl_out(layer_t=(9.0, 2.1, -0.76, -3.66), share=0.3))
+    assert c["items"][2][2][0].startswith("差が出たのは1日の売買代金（20日平均）が3,000万円未満の銘柄。")
+    assert c["items"][0][2][2] == "再S高の30.0%は「急落→平行線」を経ている。"
+    c = bf.conclusion(_concl_out(layer_t=(1.0, 1.0, -0.76, -3.66)))
+    assert c["items"][2][2][0].startswith("差がはっきり出た売買代金の層は無い。")
+
+
+def test_conclusion_html_escapes_and_keeps_three_items_and_three_tiles():
+    h = bf._conclusion_html(bf.conclusion(_concl_out()))
+    assert h.count("<li>") == 3 and h.count('class="k k3"') == 1 and "<h2>結論</h2>" in h
+    assert "有利さがある" not in h
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for fn in fns:

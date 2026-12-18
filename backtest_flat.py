@@ -1089,6 +1089,126 @@ def _ox(ok: bool) -> str:
     return "○" if ok else "×"
 
 
+# ---------------------------------------------------------------- 先頭の「結論」（2026-12-18 本人指示・表示だけ）
+# 数字はすべて集計（judge・sh・up10）から作る。判定・集計には使わない。
+T_SIG = 2.0
+YEN_PER_PT = 5000            # 50万円 × 1ポイント（1%）= 5,000円
+_TO_YEN = {0.1: "1,000万円", 0.3: "3,000万円", 1: "1億円"}
+
+
+def _ptj(x) -> str:
+    """結論の文のポイント（例 +0.30ポイント）。"""
+    return "—" if x is None or x != x else f"{x * 100:+.2f}ポイント"
+
+
+def _months_between(a: str, b: str) -> int:
+    ya, ma = int(a[:4]), int(a[5:7])
+    yb, mb = int(b[:4]), int(b[5:7])
+    return (yb - ya) * 12 + (mb - ma)
+
+
+def judge_t_items(J: Dict[str, Any]) -> List[Any]:
+    """条件ごとの (名前, [(値の名前, t), …])。条件の値がすべて t ≥ 2 のとき、その条件を「t が2以上」と数える。"""
+    return [
+        ("(a)", [("(a)", J["a"]["t"])]),
+        ("(b)", [("(b) 前半", J["b"]["first_t"]), ("(b) 後半", J["b"]["second_t"])]),
+        ("(c)", [("(c)", J["c"]["t"])]),
+        ("(d)", [(f"(d) {k}", c["t"]) for k, c in J["d"]["cells"].items()]),
+        ("(e)", [("(e)", J["e"]["t"])]),
+        ("(f)", [("(f) S高", J["a"]["t"]), ("(f) 急騰", J["f"]["up_t"])]),
+    ]
+
+
+def _sig(t) -> bool:
+    return t is not None and t == t and t >= T_SIG
+
+
+def _liquid_cut_text(rows: List[Dict[str, Any]]) -> Optional[str]:
+    """売買代金の層のうち 差 > 0 かつ t ≥ 2 の層。下から続くなら「N円未満」、そうでなければ層の名前を並べる。無ければ None。"""
+    hit = [i for i, r in enumerate(rows) if r.get("diff") is not None and r["diff"] > 0 and _sig(r.get("diff_t"))]
+    if not hit:
+        return None
+    if hit == list(range(len(hit))) and len(hit) < len(TO_BINS[0]) - 1:
+        cut = TO_BINS[0][len(hit)]
+        return _TO_YEN.get(cut, f"{cut}億円") + "未満"
+    return "・".join(rows[i]["label"] for i in hit)
+
+
+def conclusion(out: Dict[str, Any]) -> Dict[str, Any]:
+    """ページの先頭の「結論」3行と数字3つ。条件を満たさないときの文もここで決める。"""
+    J, sh, up = out["judge"], out["sh"], out["up10"]
+    v, rf = sh["valid"], sh["ref"]
+    r60 = {r["N"]: r for r in v["recurrence"]}[60]
+    u60 = {r["N"]: r for r in up["valid"]["recurrence"]}[60]
+    share = v["second"]["share"]
+    # ①
+    more = r60["rate"] > r60["base"] and u60["rate"] > u60["base"]
+    h1 = "ストップ高後の急騰再発は多い" if more else "ストップ高後の急騰再発は、全銘柄と比べて多いとは言えない"
+    half = f"約半分（{_pct(share)}）" if 0.4 <= share <= 0.6 else _pct(share)
+    l1 = [f"S高した銘柄の {_pct(r60['rate'])} が、60営業日以内にもう一度S高する（全銘柄では {_pct(r60['base'])}）。",
+          f"急騰（終値が前日比+10%以上、またはS高）で数えても、急騰した銘柄の {_pct(u60['rate'])} がもう一度急騰する（全銘柄では {_pct(u60['base'])}）。",
+          f"再S高の{half}は「急落→平行線」を経ている。"]
+    # ②
+    d = J["a"]["diff"]
+    pt = float(f"{d * 100:.2f}") if d is not None else None
+    yen = None if pt is None else pt * YEN_PER_PT
+    yen_t = "—" if yen is None else (f"約{abs(yen):,.0f}円の差" if yen >= 0 else f"約{abs(yen):,.0f}円の差（全銘柄より悪い）")
+    nfail = sum(not J[k]["ok"] for k in "abcdef")
+    if J["all_ok"]:
+        h2 = "平行線の間に買うと、計算上は全銘柄よりわずかに良い"
+        tail = "事前に決めた6つの条件はすべて満たした。"
+    else:
+        h2 = "平行線の間に買っても、有利さは確認できない"
+        tail = f"事前に決めた6つの条件のうち {nfail}個を満たさなかった＝有利さは確認できない。"
+    l2 = [f"1回の売買あたり {_ptj(d)}（50万円なら{yen_t}）。{tail}"]
+    # ③
+    e, et = J["e"]["diff"], J["e"]["t"]
+    rb = rf["diffs"]["B0"]["brr"]
+    months = _months_between(rf["period"][0], rf["period"][1])
+    if _sig(et):
+        h3 = "売買しやすい銘柄でも差がある"
+        e_t = f"1億円以上でも {_ptj(e)}（t {_num(et)}）。"
+    elif et is not None and et == et and et <= -T_SIG:
+        h3 = "ただし、売買しやすい銘柄では全銘柄より悪い"
+        e_t = f"1億円以上では {_ptj(e)}（t {_num(et)}）。"
+    else:
+        h3 = "ただし、売買しやすい銘柄では差が無い"
+        e_t = f"1億円以上では {_ptj(e)}（誤差の範囲）。"
+    cut = _liquid_cut_text(v["layers"]["代金"])
+    where = (f"差が出たのは1日の売買代金（20日平均）が{cut}の銘柄。" if cut and cut.endswith("未満")
+             else f"差が出たのは売買代金の層 {cut} の銘柄。" if cut else "差がはっきり出た売買代金の層は無い。")
+    if not _sig(rb["t"]) and not (rb["t"] is not None and rb["t"] <= -T_SIG):
+        r_t = f"直近{months}か月も {_ptj(rb['diff'])}で差が無い。"
+    else:
+        r_t = f"直近{months}か月は {_ptj(rb['diff'])}（t {_num(rb['t'])}）。"
+    l3 = [where + e_t, r_t]
+    # 数字3つ
+    items = judge_t_items(J)
+    n_ok = sum(J[k]["ok"] for k in "abcdef")
+    n_sig = sum(all(_sig(t) for _, t in vals) for _, vals in items)
+    below = [name for _, vals in items for name, t in vals if not _sig(t)]
+    tiles = [
+        dict(v=f"{n_ok}/6", label=f"事前の6条件（うち t が2以上は{n_sig}つ"
+             + (f"・2に届かないのは {'・'.join(below)}" if below else "") + "）"),
+        dict(v=_pt(d), label=f"基準との差（同じ日の全銘柄の平均との差・月ごと・t {_num(J['a']['t'])}）"),
+        dict(v=_pt(e), label="代金1億円以上（" + ("差があるとは言えない" if not _sig(et) and not (et is not None and et <= -T_SIG)
+                                                   else f"t {_num(et)}") + "）"),
+    ]
+    note = (f"①② は検証の期間（{v['period'][0]}〜{v['period'][1]}・定義を作るときに見ていない期間）。"
+            f"③ の直近{months}か月は参考の期間（{rf['period'][0]}〜{rf['period'][1]}・定義を作るときに見た期間）。"
+            "1回の売買＝翌営業日の始値で買い、+20%／−8% の先着（20営業日・往復0.25%）。")
+    return dict(items=[("①", h1, l1), ("②", h2, l2), ("③", h3, l3)], tiles=tiles, note=note,
+                n_ok=n_ok, n_sig=n_sig, below=below)
+
+
+def _conclusion_html(c: Dict[str, Any]) -> str:
+    li = "".join(f'<li><span class="cn">{_esc(n)}</span><div><b>{_esc(h)}</b>'
+                 + "".join(f"<p>{_esc(x)}</p>" for x in ls) + "</div></li>" for n, h, ls in c["items"])
+    tl = "".join(f"<div><b>{_esc(t['v'])}</b><span>{_esc(t['label'])}</span></div>" for t in c["tiles"])
+    return (f'<div class="card"><h2>結論</h2><ol class="cl">{li}</ol>'
+            f'<div class="k k3">{tl}</div><p class="sub" style="margin:10px 0 0">{_esc(c["note"])}</p></div>')
+
+
 _CSS = """
 body{margin:0;background:#eef0fb;color:#1f2340;font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:18px 14px 60px}
@@ -1101,7 +1221,10 @@ th{color:#5c6080;font-weight:600;background:#fafbff}td.l,th.l{text-align:left;wh
 .k b{display:block;font-size:20px}.k span{font-size:11.5px;color:#5c6080}
 .scroll{overflow-x:auto}.hl{background:#fbf1dd}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
 ul{margin:4px 0 0 18px;padding:0}
-@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}}
+.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}.k3 b{font-size:17px}
+.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #eef0f7}.cl li:last-child{border-bottom:0}
+.cl .cn{font-weight:700;font-size:15px;line-height:1.5}.cl b{font-size:14.5px}.cl p{margin:2px 0 0}
+@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}}
 """
 
 
@@ -1139,12 +1262,8 @@ def write_html(out: Dict[str, Any], path: str):
 <div class="sub">定義は <code>design/flat_pattern_20261217/DEFS.md</code>（閾値は変えていない）・検証の期間は {_esc(v['period'][0])}〜{_esc(v['period'][1])}。
 2025-07-01 以降（定義を作るときに見た期間）は参考として別の列。母集団は当時のグロース＋スタンダード相当の普通株（上場廃止になった銘柄を含む）。
 作成 {_esc(meta['generated'])}・分析補助であり投資助言ではない</div>
-<div class="k" style="margin-top:12px">
-<div><b class="v">{_esc(J['verdict'])}</b><span>平行線の間に買う有利さ（判定 (a)〜(f) のすべてが ○ のときだけ「有利さがある」）</span></div>
-<div><b>{_pct(rec60['rate'])} ／ {_pct(rec60['base'])}</b><span>S高の波の後60営業日以内にもう一度S高する割合 ／ 全銘柄・全日の基準（検証の期間）</span></div>
-<div><b>{_pct(sw['share'], 0)}</b><span>再S高のうち「急落して15営業日以上の平行線」を経ていた割合（{_int(sw['second'])}件中 {_int(sw['pattern'])}件）</span></div>
-<div><b>{_pt(a['diff'])}</b><span>平行線の日に買った平均損益 − 同じ日の全銘柄の平均（月ごとに平均・t {_num(a['t'])}）</span></div>
-</div></div>""")
+</div>""")
+    P.append(_conclusion_html(conclusion(out)))
     rows = [
         ["(a) 検証の期間で 差 &gt; 0 かつ 月の t ≥ 2", _ox(J["a"]["ok"]), f"{_pt(J['a']['diff'])}・t {_num(J['a']['t'])}（{J['a']['months']}か月）"],
         ["(b) 前半（〜2021-03）・後半（2021-04〜）のどちらも 差 &gt; 0", _ox(J["b"]["ok"]),

@@ -10,18 +10,17 @@ th{color:#5c6080;font-weight:600;background:#fafbff}td.l,th.l{text-align:left;wh
 .k b{display:block;font-size:20px}.k span{font-size:11.5px;color:#5c6080}
 .scroll{overflow-x:auto}.hl{background:#fbf1dd}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
 ul{margin:4px 0 0 18px;padding:0}
-@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}}
+.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}.k3 b{font-size:17px}
+.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #eef0f7}.cl li:last-child{border-bottom:0}
+.cl .cn{font-weight:700;font-size:15px;line-height:1.5}.cl b{font-size:14.5px}.cl p{margin:2px 0 0}
+@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}}
 </style></head><body><main><div class="card"><h1>S高 → 急騰 → 急落 → 平行線 → 再S高 の長期検証</h1>
 <p style="margin:6px 0"><b>定義は 2026-12-17 に固定・検証の期間は定義を作るときに見ていない期間</b></p>
 <div class="sub">定義は <code>design/flat_pattern_20261217/DEFS.md</code>（閾値は変えていない）・検証の期間は 2016-12-19〜2025-06-30。
 2025-07-01 以降（定義を作るときに見た期間）は参考として別の列。母集団は当時のグロース＋スタンダード相当の普通株（上場廃止になった銘柄を含む）。
 作成 2026-12-18・分析補助であり投資助言ではない</div>
-<div class="k" style="margin-top:12px">
-<div><b class="v">有利さがある</b><span>平行線の間に買う有利さ（判定 (a)〜(f) のすべてが ○ のときだけ「有利さがある」）</span></div>
-<div><b>28.8% ／ 15.1%</b><span>S高の波の後60営業日以内にもう一度S高する割合 ／ 全銘柄・全日の基準（検証の期間）</span></div>
-<div><b>52%</b><span>再S高のうち「急落して15営業日以上の平行線」を経ていた割合（5,943件中 3,097件）</span></div>
-<div><b>+0.30pt</b><span>平行線の日に買った平均損益 − 同じ日の全銘柄の平均（月ごとに平均・t +3.63）</span></div>
-</div></div>
+</div>
+<div class="card"><h2>結論</h2><ol class="cl"><li><span class="cn">①</span><div><b>ストップ高後の急騰再発は多い</b><p>S高した銘柄の 28.8% が、60営業日以内にもう一度S高する（全銘柄では 15.1%）。</p><p>急騰（終値が前日比+10%以上、またはS高）で数えても、急騰した銘柄の 41.2% がもう一度急騰する（全銘柄では 28.0%）。</p><p>再S高の約半分（52.1%）は「急落→平行線」を経ている。</p></div></li><li><span class="cn">②</span><div><b>平行線の間に買うと、計算上は全銘柄よりわずかに良い</b><p>1回の売買あたり +0.30ポイント（50万円なら約1,500円の差）。事前に決めた6つの条件はすべて満たした。</p></div></li><li><span class="cn">③</span><div><b>ただし、売買しやすい銘柄では差が無い</b><p>差が出たのは1日の売買代金（20日平均）が1,000万円未満の銘柄。1億円以上では +0.09ポイント（誤差の範囲）。</p><p>直近17か月も -0.03ポイントで差が無い。</p></div></li></ol><div class="k k3"><div><b>6/6</b><span>事前の6条件（うち t が2以上は3つ・2に届かないのは (b) 後半・(c)・(e)）</span></div><div><b>+0.30pt</b><span>基準との差（同じ日の全銘柄の平均との差・月ごと・t +3.63）</span></div><div><b>+0.09pt</b><span>代金1億円以上（差があるとは言えない）</span></div></div><p class="sub" style="margin:10px 0 0">①② は検証の期間（2016-12-19〜2025-06-30・定義を作るときに見ていない期間）。③ の直近17か月は参考の期間（2025-07-01〜2026-12-11・定義を作るときに見た期間）。1回の売買＝翌営業日の始値で買い、+20%／−8% の先着（20営業日・往復0.25%）。</p></div>
 <div class="card"><h2>判定（結果を見る前に固定した (a)〜(f)）</h2>
 <div class="jt"><div class="scroll"><table><tr><th class="l">条件</th><th>結果</th><th>値</th></tr><tr><td class="l">(a) 検証の期間で 差 &gt; 0 かつ 月の t ≥ 2</td><td>○</td><td>+0.30pt・t +3.63（99か月）</td></tr><tr><td class="l">(b) 前半（〜2021-03）・後半（2021-04〜）のどちらも 差 &gt; 0</td><td>○</td><td>前半 +0.42pt（t +3.25）・後半 +0.18pt（t +1.80）</td></tr><tr><td class="l">(c) 銘柄×波で最初に該当した1日だけでも 差 &gt; 0</td><td>○</td><td>+0.20pt（5,276件・月の t +1.27）</td></tr><tr><td class="l">(d) 感度6通り（幅 10%・20%／日数 10・20／戻し 1/3・2/3）のすべてで 差 &gt; 0</td><td>○</td><td>w0.10 +0.31pt・w0.20 +0.27pt・n10 +0.25pt・n20 +0.32pt・r1/3 +0.28pt・r2/3 +0.31pt</td></tr><tr><td class="l">(e) 20日平均売買代金 1億円以上に絞っても 差 &gt; 0</td><td>○</td><td>+0.09pt（t +0.48・38,978日）</td></tr><tr><td class="l">(f) S高と急騰の両方の定義で 差 &gt; 0</td><td>○</td><td>S高 +0.30pt・急騰 +0.21pt</td></tr></table></div></div>
 <p class="sub">差＝「状態（急落後の平行線）の日に翌営業日の始値で買い、+20%／-8% の先着（20営業日・同じ日は損切り・寄付で超えたら寄値・往復0.25%）の平均損益」−「同じ日の全銘柄（母集団）の平均」。
