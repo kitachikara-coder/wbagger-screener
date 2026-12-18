@@ -1,0 +1,82 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S高後の平行線パターンの検証</title>
+<style>
+body{margin:0;background:#eef0fb;color:#1f2340;font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:18px 14px 60px}
+.card{background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(68,72,140,.08);padding:16px 18px;margin-bottom:14px}
+h1{font-size:19px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}
+.sub{color:#7b7f9e;font-size:12px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #eef0f7;text-align:right;white-space:nowrap}
+th{color:#5c6080;font-weight:600;background:#fafbff}td.l,th.l{text-align:left}
+.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k div{background:#fafbff;border-radius:12px;padding:10px 12px}
+.k b{display:block;font-size:20px}.k span{font-size:11.5px;color:#5c6080}
+.exs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ex{background:#fafbff;border-radius:12px;padding:10px}
+.ex span{display:block;font-size:11px;color:#5c6080}
+.scroll{overflow-x:auto}.hl{background:#fbf1dd}
+@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.exs{grid-template-columns:1fr}}
+</style></head><body><main>
+<div class="card"><h1>S高 → 急騰 → 急落 → 平行線 → 再S高 の検証</h1>
+<div class="sub">東証グロース＋スタンダード（2026-12-11 時点で上場中の普通株 2,138銘柄）・日足 2025-07-01〜2026-12-11（353営業日）・作成 2026-12-17・分析補助であり投資助言ではない</div>
+<div class="k" style="margin-top:12px">
+<div><b>27% ／ 12%</b><span>S高の後60営業日以内にもう一度S高する割合 ／ 全銘柄・全日の基準</span></div>
+<div><b>32%</b><span>再S高のうち「急落して15営業日以上の平行線」を経ていた割合（419件中134件）</span></div>
+<div><b>28営業日</b><span>その平行線の長さの中央値（半数は 21〜43営業日）</span></div>
+<div><b>差なし</b><span>平行線の間に買った場合の損益（基準との差 -0.1pt）</span></div>
+</div></div>
+
+<div class="card"><h2>1. 再S高はどのくらい起きるか</h2>
+<div class="scroll"><table><tr><th class="l">S高の波が終わってから</th><th>20営業日以内</th><th>40</th><th>60</th><th>90</th><th>120</th><th>180</th></tr>
+<tr><td class="l">静かな期間の後に S高した銘柄（961件）</td><td>13.4%</td><td>20.8%</td><td>27.1%</td><td>37.2%</td><td>44.3%</td><td>54.6%</td></tr>
+<tr><td class="l">基準（全銘柄・全日）</td><td>4.9%</td><td>8.8%</td><td>12.3%</td><td>16.9%</td><td>20.7%</td><td>26.9%</td></tr></table></div>
+<p class="sub">一度 S高した銘柄は、その後も約2倍の率で S高する。ただし下の2のとおり、平行線に入ると率は下がる。</p>
+<div class="scroll"><table><tr><th class="l">S高前の60営業日の値幅（静かさ）</th><th>件数</th><th>値幅の中央値</th><th>60営業日以内の再S高</th></tr>
+<tr><td class="l">静か（下位1/3）</td><td>256</td><td>18%</td><td>20.7%</td></tr><tr><td class="l">中</td><td>255</td><td>34%</td><td>31.4%</td></tr><tr><td class="l">荒い（上位1/3）</td><td>256</td><td>67%</td><td>29.3%</td></tr></table></div>
+<p class="sub">「長く静かだった銘柄」の方が再S高は少ない。</p></div>
+
+<div class="card"><h2>2. 平行線にいる銘柄を買うと有利か</h2>
+<div class="scroll"><table><tr><th class="l">その日の状態（翌営業日の始値で買う）</th><th>銘柄×日</th><th>20営業日以内にS高</th><th>60営業日以内</th><th>+20%が先</th><th>-8%が先</th><th>平均損益</th><th>20営業日後</th></tr>
+<tr class="hl"><td class="l">急落後の平行線（S高の後10〜120営業日・上げ幅の半分以上を戻した・15営業日以上 15%の幅の中）</td><td>32,985</td><td>6.7%</td><td>18.7%</td><td>11.8%</td><td>36.9%</td><td>+0.09%</td><td>-0.24%</td></tr>
+<tr><td class="l">S高の後だが、まだ平行線でない</td><td>28,628</td><td>10.4%</td><td>26.6%</td><td>15.7%</td><td>54.0%</td><td>-0.73%</td><td>-0.90%</td></tr>
+<tr><td class="l">S高をしていない銘柄の平行線</td><td>331,617</td><td>2.4%</td><td>6.6%</td><td>5.4%</td><td>22.0%</td><td>-0.29%</td><td>-0.17%</td></tr>
+<tr><td class="l">基準（全銘柄・全日）</td><td>614,530</td><td>4.9%</td><td>12.3%</td><td>8.5%</td><td>29.7%</td><td>-0.11%</td><td>-0.06%</td></tr></table></div>
+<p class="sub">損益は +20%／-8% の先着・20営業日・往復0.25%（S高検証と同じ出口）。同じ日の中で比べた差は 平均損益 -0.1pt（t -1.1）・20営業日後 -0.4pt。銘柄ごとに最初に該当した1日だけで数えても -0.45pt（t -1.1・674件）。売買代金1億円以上に絞ると、再S高の率も基準と同じ（20営業日 9.9% 対 10.5%）。</p>
+<div class="scroll"><table><tr><th class="l">平行線が続いた営業日数</th><th>15〜20</th><th>21〜30</th><th>31〜45</th><th>46〜60</th><th>61〜90</th><th>91以上</th></tr>
+<tr><td class="l">その後20営業日以内に S高</td><td>8.2%</td><td>7.6%</td><td>6.3%</td><td>5.9%</td><td>4.4%</td><td>2.0%</td></tr></table></div>
+<p class="sub">平行線が長くなるほど、再S高の率は下がる（時間がたつと「そろそろ来る」にはならない）。</p></div>
+
+<div class="card"><h2>3. 機械で拾った例（再S高まで進んだもの）</h2>
+<div class="sub">条件に合った134件のうち、売買代金の大きい順に6件（良い形を選んだものではない）。●＝S高日・色の帯＝平行線と判定した期間。</div>
+<div class="exs" style="margin-top:10px">__EX__</div></div>
+
+<div class="card"><h2>4. いま「急落後の平行線」にいる銘柄（2026-12-11 時点）</h2>
+<div class="sub">該当 __NALL__ 銘柄のうち、20日平均売買代金 0.3億円以上の __NSHOW__ 銘柄を代金順に。上の2のとおり、この状態に入っていること自体に有利さは確認できていない。</div>
+<div class="scroll" style="margin-top:8px"><table><tr><th>コード</th><th class="l">銘柄</th><th class="l">市場</th><th>最初のS高（回数）</th><th>急騰幅</th><th>山から</th><th>平行線の日数</th><th>S高からの営業日</th><th>代金(億)</th></tr>__ROWS__</table></div></div>
+
+<div class="card"><h2>5. 再S高・再急騰が多かったのはどんな銘柄か（追加 12/17）</h2>
+<div class="sub">最初の波の時点でわかる特徴で分けた、60営業日以内の再発率。急騰日＝終値の前日比 +10% 以上、または S高日。多くの切り口を見ているので、1つだけ高い升を選定条件として読まない。</div>
+<div class="scroll" style="margin-top:8px"><table><tr><th class="l">特徴</th><th class="l">分け方</th><th>再S高（全体 27.1%）</th><th>再急騰（全体 38.6%）</th></tr>
+<tr><td class="l" rowspan="3">最初の波の急騰幅</td><td class="l">大（上位1/3）</td><td>39.1%</td><td>52.0%</td></tr><tr><td class="l">中</td><td>21.2%</td><td>38.9%</td></tr><tr><td class="l">小</td><td>21.1%</td><td>24.9%</td></tr>
+<tr><td class="l" rowspan="3">波の中の S高日／急騰日の数</td><td class="l">3日以上</td><td>49.0%</td><td>68.9%</td></tr><tr><td class="l">2日</td><td>34.7%</td><td>44.9%</td></tr><tr><td class="l">1日</td><td>21.6%</td><td>33.2%</td></tr>
+<tr><td class="l" rowspan="3">前60営業日の値幅</td><td class="l">荒い（上位1/3）</td><td>29.3%</td><td>50.5%</td></tr><tr><td class="l">中</td><td>31.4%</td><td>38.1%</td></tr><tr><td class="l">静か</td><td>20.7%</td><td>27.3%</td></tr>
+<tr><td class="l" rowspan="2">初日の S高</td><td class="l">張り付き</td><td>30.1%</td><td>45.3%</td></tr><tr><td class="l">張り付きでない</td><td>20.7%</td><td>35.9%</td></tr>
+<tr><td class="l" rowspan="2">市場</td><td class="l">グロース</td><td>29.5%</td><td>44.4%</td></tr><tr><td class="l">スタンダード</td><td>25.3%</td><td>34.9%</td></tr>
+<tr><td class="l" rowspan="4">業種（件数の多いもの）</td><td class="l">電気機器</td><td>37.1%</td><td>54.8%</td></tr><tr><td class="l">医薬品</td><td>35.3%</td><td>52.6%</td></tr><tr><td class="l">情報・通信業</td><td>29.4%</td><td>42.1%</td></tr><tr><td class="l">小売業</td><td>14.0%</td><td>27.6%</td></tr></table></div>
+<p class="sub">再発が多いのは「大きく・何日も続けて上げた銘柄」「もともと値動きの荒い銘柄」。ただし波が終わって10〜120営業日の間に買った場合の損益（+20%／-8% の先着）は、波3日以上で -0.72%（S高）・-0.40%（急騰）と基準（-0.11%）より悪く、60営業日後の中央値は -9〜-11%。再発は多いが、外れたときの下げも大きい。</p></div>
+
+<div class="card"><h2>6. S高ではなく「急騰」で見た場合（追加 12/17）</h2>
+<div class="scroll"><table><tr><th class="l">急騰の波が終わってから</th><th>20営業日以内</th><th>40</th><th>60</th><th>90</th><th>120</th><th>180</th></tr>
+<tr><td class="l">静かな期間の後に急騰した銘柄（1,583件）がもう一度急騰</td><td>19.8%</td><td>30.0%</td><td>38.6%</td><td>50.0%</td><td>57.6%</td><td>67.0%</td></tr>
+<tr><td class="l">基準（全銘柄・全日）</td><td>10.3%</td><td>17.3%</td><td>23.3%</td><td>30.6%</td><td>36.2%</td><td>44.5%</td></tr></table></div>
+<p class="sub">再急騰855件のうち「急落して15営業日以上の平行線」を経ていたのは327件（38%）。平行線の長さは中央値28営業日（半数は19〜48）、最初の波からの間隔は中央値63営業日（半数は39〜108）。</p>
+<div class="scroll"><table><tr><th class="l">その日の状態（翌営業日の始値で買う）</th><th>銘柄×日</th><th>20営業日以内に急騰日</th><th>60営業日以内に高値 +20%</th><th>+20%が先</th><th>平均損益</th><th>20営業日後</th></tr>
+<tr class="hl"><td class="l">急騰の後・急落後の平行線</td><td>54,718</td><td>10.3%</td><td>29.9%</td><td>10.0%</td><td>+0.06%</td><td>-0.06%</td></tr>
+<tr><td class="l">急騰の後だが、まだ平行線でない</td><td>31,903</td><td>15.8%</td><td>37.3%</td><td>12.6%</td><td>-0.68%</td><td>-0.50%</td></tr>
+<tr><td class="l">急騰していない銘柄の平行線</td><td>283,584</td><td>4.4%</td><td>15.2%</td><td>4.5%</td><td>-0.31%</td><td>-0.12%</td></tr>
+<tr><td class="l">基準（全銘柄・全日）</td><td>614,530</td><td>10.3%</td><td>26.1%</td><td>8.5%</td><td>-0.11%</td><td>-0.06%</td></tr></table></div>
+<p class="sub">急騰に広げると件数と率は上がるが、結論は同じ。平行線にいる銘柄は、60営業日以内に +20% に届く率が基準より少し高い（29.9% 対 26.1%）一方、平均損益の差は +0.1pt（t +1.2）で差があるとは言えない。銘柄ごとに最初に該当した1日だけで数えると -0.3pt（t -0.9・1,077件）。</p></div>
+
+<div class="card"><h2>定義と制約</h2><div class="sub">
+定義は結果を見る前に固定した。S高日＝高値が制限値段以上（公開ページの値と 100/101 一致）／波＝S高日の間隔が5営業日以内／静かな期間＝前60営業日に S高なし／山＝波の最終S高日+10営業日までの最高値／急落＝山の後に終値が上げ幅の半分以上を戻した／平行線＝終値が 15% の幅に収まり続けた営業日数（15以上）／再S高＝最終S高日から6営業日以上あとの次の波。<br>
+幅 10%・20%、日数 10・20、戻し 1/3・2/3 に振っても、損益の差は -0.1〜-0.3pt で向きは同じ。<br>
+制約: 期間は17か月と短い。上場廃止になった銘柄は入っていない。間隔・平行線の長さは、期間の端で切れる分だけ短く出る。値幅制限の拡大日は考慮していない。日足だけで判定しており、材料の中身は見ていない。
+</div></div>
+</main></body></html>
