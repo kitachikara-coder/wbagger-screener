@@ -8,6 +8,7 @@ wbagger-screener : J-Quants API v2 ベースの「ストップ高後の押し目
 - 層A（ふるい一覧）: S高日 / 高値からの日数・下落率 / 出来高枯れ比 / 売買代金 などの「事実」だけを並べる
 - 層B（銘柄カード）: チャートで見えない情報（材料・需給・決算日・過去の類似局面）
 - docs/data/latest.json と docs/index.html を生成
+- 監視ページ docs/flat.html・docs/data/flat.json（S高・急騰の後に急落して横ばいの銘柄。表示のみ・2026-12-18）
 
 **合成スコア・◎○△の総合判定は作らない。** 買うべきかを機械に決めさせず、
 本人が「今この銘柄を自分なら買うか」を判断するための材料を並べるのが目的。
@@ -27,6 +28,7 @@ import json
 import time
 import unicodedata
 import datetime as dt
+from html import escape as html_escape
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -273,10 +275,12 @@ def normalize_sector(name: Any) -> str:
     return unicodedata.normalize("NFKC", str(name)).strip().replace("･", "・")
 
 
-def market_universe(jq: JQuants, target: str, markets: List[str]):
+def market_universe(jq: JQuants, target: str, markets: List[str],
+                    prodcat: Optional[Dict[str, str]] = None):
     """(対象市場のコード集合, 全銘柄の社名, 対象市場の市場名, 全銘柄の33業種名) を返す。
 
     社名・業種は市場を問わず全銘柄ぶん持つ（層Bのセクター連動が全市場を母数にするため）。
+    prodcat に辞書を渡すと、全銘柄の商品区分（ProdCat・011＝内国株）を入れて返す（監視ページの母集団・追加API 0）。
     """
     info = api(jq, "/equities/master", {"date": target})
     if not info:
@@ -285,6 +289,8 @@ def market_universe(jq: JQuants, target: str, markets: List[str]):
     for r in info:
         names[r["Code"]] = r.get("CoName", "")
         sec[r["Code"]] = normalize_sector(r.get("S33Nm"))
+        if prodcat is not None:
+            prodcat[r["Code"]] = str(r.get("ProdCat") or "")
         mn = str(r.get("MktNm", ""))
         if any(m in mn for m in markets):
             codes.add(r["Code"])
@@ -1341,11 +1347,14 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
 # DATA/ROWS/TARGET などの定数は render() が <script> の先頭に書く（`const DATA = …;\nconst ROWS = …;\nconst TARGET`
 # の並びはテストが区切りに使っているので変えない）。<script> 要素は 定数・チャート・表 の3つだけ。
 # ----------------------------------------------------------------------
-_PAGE_HEAD = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
+# 2つのページ（index.html・flat.html）で共有する頭と CSS と左レール（2026-12-18 に _PAGE_HEAD から切り出した。
+# index.html の出力は、レールのリンク1本と spark の帯の CSS 1行のほかは切り出す前と同じ）
+_HTML_OPEN = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ストップ高後の押し目 (wbagger-screener)</title>
+<title>@@TITLE@@</title>
 <style>
-:root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--ink3:#9a9ebb;--note:#7b7f9e;--line:#e6e8f3;--row:#eef0f7;
+"""
+_STYLE = r""":root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--ink3:#9a9ebb;--note:#7b7f9e;--line:#e6e8f3;--row:#eef0f7;
 --ctrl:#fafbff;--hover:#f6f6fd;--up:#0a8a5c;--dn:#d8442f;--rail:#2b2f55;--accent:#c27a00;--soft:#fbf1dd;--bar2:#7c86c9;
 --shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
 *{box-sizing:border-box}
@@ -1423,6 +1432,7 @@ svg.spark{display:block}
 svg.spark polyline{fill:none;stroke:var(--ink2);stroke-width:1.5}
 svg.spark .spm{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 2}
 svg.spark .spd{fill:var(--accent)}svg.spark .spe{fill:var(--ink)}
+svg.spark .spb{fill:#e8ebfb}
 .empty{padding:28px;text-align:center;color:var(--note)}
 .card h2{font-size:14px;margin:0 0 8px}
 /* 銘柄カード（右から出るパネル） */
@@ -1502,13 +1512,26 @@ table.m.mg th,table.m.mg td{padding-left:4px;padding-right:4px}
  .g2{grid-template-columns:1fr}.fg{grid-template-columns:1fr 1fr}
  .dh{flex-wrap:wrap}.dh .dbt{flex-basis:100%;justify-content:flex-end}
 }
-</style></head><body>
-<nav class="rail" aria-label="ページ">
-  <a class="on" href="./" aria-current="page">S高<br>押し目</a>
-  <a href="./backtest_dip.html">押し目<br>検証</a>
-  <a href="./backtest.html">S高<br>検証</a>
-  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>
-</nav>
+"""
+# 左レール（公開ページ共通・5本）。識別色は --accent のまま
+RAIL_PAGES = [("./", "S高<br>押し目"), ("./flat.html", "平行線"), ("./backtest_dip.html", "押し目<br>検証"),
+              ("./backtest.html", "S高<br>検証"), ("https://kitachikara-coder.github.io/kabu-charts/", "kabu<br>charts")]
+
+
+def rail_html(active: str) -> str:
+    """左レール。active（"./" か "./flat.html"）のリンクに class="on" と aria-current を付ける。"""
+    out = ['<nav class="rail" aria-label="ページ">']
+    for href, label in RAIL_PAGES:
+        if href == active:
+            out.append(f'  <a class="on" href="{href}" aria-current="page">{label}</a>')
+        else:
+            out.append(f'  <a href="{href}">{label}</a>')
+    out.append("</nav>")
+    return "\n".join(out)
+
+
+_PAGE_HEAD = _HTML_OPEN.replace("@@TITLE@@", "ストップ高後の押し目 (wbagger-screener)") + _STYLE + r"""</style></head><body>
+@@RAIL@@
 <main>
   <div class="card head">
     <h1>ストップ高後の押し目</h1><span class="chip">東証グロース＋スタンダード</span>
@@ -1629,6 +1652,9 @@ function tick(v) {
 }
 function lab(s) { return String(s === null || s === undefined ? '' : s).replace(/[<>&"]/g, ''); }
 function candle(rows, shi, peak, W) {
+  // 5つ目の引数は監視ページ（平行線）だけが渡す: band＝[始まり, 終わり] の帯・bandLabel・marks＝印を付ける本・pl＝山の線の名前。
+  // index.html は4つで呼ぶので、出す SVG は今までと同じ
+  const ex = (arguments.length > 4 && arguments[4]) || null;
   const H = 250, L = 6, Rr = 54, T = 10, B = H - 20, n = rows.length;
   if (!n) return '';
   let mn = Infinity, mx = -Infinity;
@@ -1650,6 +1676,11 @@ function candle(rows, shi, peak, W) {
   rows.forEach(function (r, k) {
     if (k % stp === 0) s += '<text x="' + X(k).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="' + (k === 0 ? 'start' : 'middle') + '">' + lab(r[K.d]) + '</text>';
   });
+  if (ex && ex.band && has(ex.band[0]) && ex.band[0] >= 0 && ex.band[0] < n) {
+    const b0 = ex.band[0], b1 = Math.min(n - 1, has(ex.band[1]) ? ex.band[1] : n - 1);
+    s += '<rect x="' + (X(b0) - bw / 2).toFixed(1) + '" y="' + T + '" width="' + (X(b1) - X(b0) + bw).toFixed(1) + '" height="' + (B - T) + '" fill="#e8ebfb"/>'
+       + (ex.bandLabel ? '<text x="' + (X(b0) + 2).toFixed(1) + '" y="' + (B - 4) + '" style="fill:#3d4aa8">' + lab(ex.bandLabel) + '</text>' : '');
+  }
   if (has(shi) && shi >= 0 && shi < n) {
     s += '<rect x="' + (X(shi) - bw / 2 - 1).toFixed(1) + '" y="' + T + '" width="' + (bw + 2).toFixed(1) + '" height="' + (B - T) + '" fill="#fbf1dd"/>'
        + '<text x="' + X(shi).toFixed(1) + '" y="' + (T + 9) + '" text-anchor="middle" style="fill:#c27a00;font-weight:700">S高</text>';
@@ -1657,7 +1688,7 @@ function candle(rows, shi, peak, W) {
   if (has(peak)) {
     const y = Y(peak);
     s += '<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#c27a00" stroke-dasharray="4 3"/>'
-       + '<text x="' + (L + 4) + '" y="' + (y - 4).toFixed(1) + '" style="fill:#c27a00">S高後の高値 ' + tick(peak) + '</text>';
+       + '<text x="' + (L + 4) + '" y="' + (y - 4).toFixed(1) + '" style="fill:#c27a00">' + (ex && ex.pl ? lab(ex.pl) : 'S高後の高値') + ' ' + tick(peak) + '</text>';
   }
   rows.forEach(function (r, k) {
     const o = r[K.o], h = r[K.h], l = r[K.l], c = r[K.c];
@@ -1670,6 +1701,10 @@ function candle(rows, shi, peak, W) {
   });
   MA_COLS.forEach(function (m) {
     s += '<path d="' + pathOf(rows, K[m[0]], X, Y) + '" fill="none" stroke="' + m[1] + '" stroke-width="1.3"/>';
+  });
+  if (ex && ex.marks) ex.marks.forEach(function (k) {
+    if (k < 0 || k >= n || !has(rows[k][K.h])) return;
+    s += '<circle cx="' + X(k).toFixed(1) + '" cy="' + (Y(rows[k][K.h]) - 6).toFixed(1) + '" r="2.8" fill="#c27a00"/>';
   });
   return '<svg class="ch" viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" role="img" aria-label="ローソク足と移動平均線">' + s + '</svg>';
 }
@@ -1860,8 +1895,17 @@ function spark(r) {
     mk = '<line class="spm" x1="' + x + '" x2="' + x + '" y1="1" y2="' + (h - 1) + '"/>'
        + '<circle class="spd" r="2.6" cx="' + x + '" cy="' + Y(a[r.si]).toFixed(1) + '"/>';
   }
-  return '<svg class="spark" width="' + w + '" height="' + h + '" role="img" aria-label="S高日から当日までの終値">'
-       + '<polyline points="' + pts + '"/>' + mk + '<circle class="spe" r="2.2" cx="' + X(a.length - 1).toFixed(1)
+  // 監視ページ（平行線）だけ: sb＝平行線の帯の始まり・sd＝波の日の点・sl＝説明。index.html の行には無いので出力は今までと同じ
+  let bg = '';
+  if (has(r.sb) && r.sb >= 0 && r.sb < a.length) {
+    const x0 = Math.max(p, X(r.sb) - (w - 2 * p) / (a.length - 1) / 2);
+    bg = '<rect class="spb" x="' + x0.toFixed(1) + '" y="1" width="' + Math.max(1, w - p - x0).toFixed(1) + '" height="' + (h - 2) + '"/>';
+  }
+  (r.sd || []).forEach(function (i) {
+    if (i >= 0 && i < a.length) mk += '<circle class="spd" r="2.2" cx="' + X(i).toFixed(1) + '" cy="' + Y(a[i]).toFixed(1) + '"/>';
+  });
+  return '<svg class="spark" width="' + w + '" height="' + h + '" role="img" aria-label="' + (r.sl ? esc(r.sl) : 'S高日から当日までの終値') + '">'
+       + bg + '<polyline points="' + pts + '"/>' + mk + '<circle class="spe" r="2.2" cx="' + X(a.length - 1).toFixed(1)
        + '" cy="' + Y(a[a.length - 1]).toFixed(1) + '"/></svg>';
 }
 const COLS = [
@@ -2430,6 +2474,7 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
         "GATE_NOTE": gate_note, "GATE_ON_BOX": ("<br>" + gate_note) if gate else "",
         "SPARK_BEFORE": str(SPARK_BEFORE), "DECISION_HOLD": str(DECISION_HOLD),
         "NA": NA, "MATERIAL_UNSET": MATERIAL_UNSET, "SH_STICK": SH_STICK, "SH_TOUCH": SH_TOUCH,
+        "RAIL": rail_html("./"),
     }
     head = _PAGE_HEAD
     for k, v in tokens.items():
@@ -2466,10 +2511,451 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
           f"{os.path.join(docs, 'data', 'latest.json')} ({len(records)}件)")
 
 
-# 長期検証の集計（docs/data/backtest_flat.json）から、カード ⑤ の注記の文（2026-12-18）
+# ----------------------------------------------------------------------
+# 監視ページ docs/flat.html（S高・急騰の後に急落し、いま横ばいの銘柄・表示のみ・2026-12-18）
+# 依頼書 docs/handover/Code依頼_平行線の表示と監視ページ_20261218.md の A-2。計算は flat_monitor.py、判定は flat_pattern.py。
+# 頭・CSS・左レール・チャート（_CHART_JS）と、表の部品（esc・matBd・earnHtml・spark・cmp・seg など）は index.html と同じもの
+# （_TABLE_JS から名前で切り出して入れる＝同じ関数を2か所に書かない）。
+# ----------------------------------------------------------------------
+FLAT_SHARED_JS = ("NAH", "esc", "fx", "pct", "sv", "yen", "md", "nfkc", "ref", "row", "count",
+                  "matBd", "earnHtml", "spark", "cmp", "seg")
+_JS_TOP = re.compile(r"^(function |const |let |var |//|\(function|<script>|</script>)")
+
+
+def _js_defs(src: str, names) -> str:
+    """src（<script> の中身）の最上位の定義を名前で切り出し、書かれた順のままつなぐ。
+
+    最上位の定義は列の先頭から書く（中身は字下げ）という書き方に頼る。次の最上位の行（function・const・let・
+    コメント・即時関数）の手前までが1つの定義。見つからない名前は ValueError（黙って欠けたページを作らない）。
+    """
+    lines = src.split("\n")
+    starts = [i for i, ln in enumerate(lines) if _JS_TOP.match(ln)]
+    picked = []
+    for name in names:
+        hit = [i for i in starts if lines[i].startswith((f"function {name}(", f"const {name} ", f"let {name} "))]
+        if len(hit) != 1:
+            raise ValueError(f"共有する JS の定義 {name} が {len(hit)} 個見つかった（1個のはず）")
+        i = hit[0]
+        j = next((k for k in starts if k > i), len(lines))
+        picked.append((i, "\n".join(lines[i:j]).rstrip()))
+    return "\n".join(t for _, t in sorted(picked))
+
+
+_FLAT_CSS = r""".lead{line-height:1.85}
+.lead p{margin:0}
+.lead a{color:var(--accent);font-weight:700}
+.t-sh{background:#fbf1dd;color:#8a5600}.t-up{background:#e8ebfb;color:#3d4aa8}
+table.t tbody tr.det{cursor:default}
+table.t tbody tr.det td{background:var(--ctrl);padding:10px 12px 12px}
+table.t tbody tr.det .pos span{white-space:normal}
+.fch{margin-top:8px}
+.err{border:1px solid #f3c6bd;background:#fff1ee;color:#b8321f;border-radius:12px;padding:12px 14px;font-weight:700}
+"""
+
+_FLAT_HEAD = r"""</style></head><body>
+@@RAIL@@
+<main>
+  <div class="card head">
+    <h1>S高後の平行線</h1><span class="chip">東証グロース＋スタンダード・表示のみ</span>
+    <span class="meta">データ基準日 @@TARGET@@（終値） ／ 日足 @@WINDOW@@ ／ 生成 @@GENERATED@@ JST</span>
+  </div>
+  <div class="card lead">
+@@LEAD@@
+  </div>
+"""
+
+_FLAT_BODY = r"""  <div class="kpis" id="kpis"></div>
+
+  <div class="card">
+    <div class="filt">
+      <span><span class="lb">きっかけ</span><span class="seg" id="seg-k"></span></span>
+      <span><span class="lb">市場</span><span class="seg" id="seg-mkt"></span></span>
+      <span><span class="lb">代金(20日)</span><span class="seg" id="seg-liq"></span></span>
+    </div>
+    <div class="filt" style="margin-top:10px">
+      <span class="tg" data-k="man" role="button" tabindex="0" aria-pressed="false"><i></i><span>材料入力済みだけ</span></span>
+      <input type="text" id="f-q" placeholder="コード・銘柄・業種で検索">
+      <button type="button" class="ib" id="f-reset">リセット</button>
+      <span class="sub" id="cnt"></span>
+    </div>
+    <div class="legend">
+      <b>載せる銘柄</b>＝基準日に「急落後の平行線」の状態にある銘柄。第1波（前60営業日に同じ種類の日が無い波）の最後の日から10〜120営業日・
+      山から上げ幅の半分以上を戻した・平行線が15営業日以上・その後まだ同じ種類の日が無い（定義は 2026-12-17 固定の DEFS.md・判定は flat_pattern.py）。
+      <b>きっかけ</b>＝S高の波（高値が制限値段に届いた日＝J-Quants の UL）／急騰の波（終値の前日比 +10%以上 か S高）。波＝その日どうしの間隔が5営業日以内のまとまり。
+      両方に当たる銘柄は1行で、数字の列は S高の波（急騰の波の数字は行を開くと出る）。
+      <b>急騰幅</b>＝波の前日の終値 → 山（波の始まりから最後の日の10営業日後までの高値の最大）。<b>山から</b>＝基準日の終値 ÷ 山 − 1。
+      <b>平行線</b>＝基準日から遡って終値が15%の幅（最大÷最小−1）に収まり続けた営業日数と、その幅。<b>波から</b>＝波の最後の日から基準日までの営業日数。
+      <b>代金</b>＝直近20営業日の 終値×出来高 の平均（値のある日が10日以上・長期検証と同じ）。
+      <b>値動き</b>＝波の@@SPARK_BEFORE@@本前から基準日までの終値（点＝波の日・帯＝平行線）。
+      既定の並びは代金の高い順（成績に由来しない順）。見出しをクリックすると並べ替え（昇順 → 降順 → 既定の並び）。行をクリックすると下に日足のチャート。
+      いずれも事実の表示で、良し悪しの判定ではない。株価は調整済み（AdjFactor）。
+    </div>
+  </div>
+
+  <div class="card" style="padding:6px 8px 10px">
+    <div class="twrap"><table class="t"><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
+  </div>
+"""
+
+_FLAT_FOOT = r"""  <div class="foot">
+    日足は日付指定の一括取得（@@WINDOW@@）だけで作る（銘柄ごとの取得はしない）。値の一覧は <code>docs/data/flat.json</code>。<br>
+    本表は条件どおりの機械的な抽出であり投資助言ではない。最終判断は自己責任。
+  </div>
+</main>
+"""
+
+_FLAT_JS = r"""<script>
+// ---- 監視ページ: S高（または急騰）の後に急落し、いま横ばいの銘柄（表示のみ・2026-12-18） ---------------
+// 既定の並びは Python 側（flat_monitor.scan＝20日平均売買代金の高い順）で確定済み。見出しを押すまで並べ替えない。
+// 絞り込みは既定ですべて OFF。下の共有の部品（esc・matBd・earnHtml・spark・cmp・seg など）は index.html と同じ関数
+const st = {k: '', mkt: '', liq: '', man: false, q: '', sortK: null, sortDir: 1, open: null};
+let cur = [];
+@@SHARED@@
+const KINDS = [['', 'すべて'], ['S高', 'S高'], ['急騰', '急騰']];
+const LIQS = [['', 'すべて'], ['0.3', '0.3億円以上'], ['1', '1億円以上']];
+const COLS = [
+  {k: null, t: '銘柄',       cls: ''},
+  {k: 'd0', t: 'きっかけ',   cls: ''},
+  {k: 'su', t: '急騰幅',     cls: ''},
+  {k: 'fp', t: '山から',     cls: ''},
+  {k: 'L',  t: '平行線',     cls: ''},
+  {k: 'ag', t: '波から',     cls: ''},
+  {k: 'to', t: '代金(20日)', cls: 'c-to'},
+  {k: null, t: '値動き',     cls: 'c-sp'}
+];
+function passes(r) {
+  if (st.k && r.ks.indexOf(st.k) < 0) return false;
+  if (st.mkt && r.mk !== st.mkt) return false;
+  if (st.liq && !(has(r.to) && r.to >= parseFloat(st.liq))) return false;   // 代金が出せない行は代金で絞ると隠れる
+  if (st.man && (r.mcl || MATERIAL_UNSET) === MATERIAL_UNSET) return false;
+  if (st.q) {
+    const hay = (r.c + ' ' + r.n + ' ' + (r.dn || '') + ' ' + (r.sec || '')).toLowerCase();
+    const q1 = st.q.toLowerCase(), q2 = nfkc(st.q).toLowerCase();
+    if (hay.indexOf(q1) < 0 && hay.indexOf(q2) < 0) return false;
+  }
+  return true;
+}
+function tBd(k) { return '<span class="bd ' + (k === 'S高' ? 't-sh' : 't-up') + '">' + esc(k) + '</span>'; }
+function trigHtml(r) {
+  return r.tr.map(function (t) { return tBd(t.k) + ' <span class="num">' + esc(md(t.d0)) + '・' + t.ns + '日</span>'; }).join('<br>');
+}
+function sparkOf(r) {
+  const d = DATA[r.rc];
+  if (!d || !d.rows) return NAH;
+  const a = [];
+  let last = null;
+  d.rows.slice(d.s0).forEach(function (x) { if (has(x[K.c])) last = x[K.c]; a.push(last); });
+  const first = a.filter(has)[0];
+  if (!has(first)) return NAH;
+  for (let i = 0; i < a.length && !has(a[i]); i++) a[i] = first;   // 先頭の欠損（取引の無い日）は最初の値で埋める
+  return spark({sp: a, sd: d.sd.map(function (i) { return i - d.s0; }), sb: Math.max(0, d.fb - d.s0),
+                sl: '波の' + SPARK_BEFORE + '本前から基準日までの終値（点＝波の日・帯＝平行線）'});
+}
+function detHtml(r) {
+  const tr = r.tr.map(function (t) {
+    return '<span>' + tBd(t.k) + ' 波 ' + esc(md(t.d0)) + '〜' + esc(md(t.de)) + '（' + t.ns + '日）・前日の終値 ' + yen(t.b)
+         + ' → 山 ' + yen(t.p) + '（' + sv(t.su, 1, '%') + '・' + esc(md(t.pkd)) + '）・山から ' + sv(t.fp, 1, '%')
+         + '・波の最後の日から ' + t.ag + '営業日</span>';
+  }).join('');
+  return '<tr class="det"><td colspan="' + COLS.length + '"><div class="pos">' + tr + '</div><div id="fchbox" class="fch"></div>'
+       + ref('一括取得した ' + WINDOW_DAYS + '営業日の日足（調整済み）。橙の点＝波の日・点線＝山・青の帯＝平行線（基準日まで '
+             + r.L + '営業日）。移動平均線は出していない。') + '</td></tr>';
+}
+function rowHtml(r) {
+  const t0 = r.tr[0], fpw = has(r.fp) ? Math.min(100, Math.abs(r.fp) / 60 * 100) : 0;
+  const eh = earnHtml(r), man = (r.mcl || MATERIAL_UNSET) !== MATERIAL_UNSET;
+  return '<tr data-rc="' + esc(r.rc) + '" class="' + (st.open === r.rc ? 'sel' : '') + '">'
+    + '<td class="nm"><b title="' + esc(r.n) + '">' + esc(r.dn || r.n) + '</b><span class="sub">' + esc(r.c) + ' ・ ' + esc(r.mk)
+    + (r.sec ? ' ・ ' + esc(r.sec) : '') + '</span>' + (man ? matBd(r.mcl) + ' ' : '') + eh + '</td>'
+    + '<td>' + trigHtml(r) + '</td>'
+    + '<td><span class="big">' + sv(r.su, 1, '%') + '</span><br><span class="sub">' + yen(t0.b) + ' → ' + yen(t0.p) + '</span></td>'
+    + '<td><span class="big">' + sv(r.fp, 1, '%') + '</span><div class="bar dd"><span style="width:' + fpw.toFixed(1)
+    + '%"></span></div><span class="sub">山 ' + esc(md(t0.pkd)) + '</span></td>'
+    + '<td><span class="big">' + r.L + '日' + (r.lo ? '以上' : '') + '</span><br><span class="sub">幅 ' + fx(r.lw, 1, '%') + '</span></td>'
+    + '<td><span class="big">' + t0.ag + '日</span><br><span class="sub">最後 ' + esc(md(t0.de)) + '</span></td>'
+    + '<td class="c-to num">' + (has(r.to) ? Number(r.to).toFixed(r.to < 1 ? 2 : 1) + '億' : NAH) + '</td>'
+    + '<td class="c-sp">' + sparkOf(r) + '</td></tr>'
+    + (st.open === r.rc ? detHtml(r) : '');
+}
+function drawDet() {
+  const box = document.getElementById('fchbox');
+  if (!box || !st.open) return;
+  const d = DATA[st.open], r = row(st.open);
+  if (!d || !d.rows || !d.rows.length || !r) { box.innerHTML = '<div class="unset">チャートデータ不足</div>'; return; }
+  const W = Math.max(300, Math.floor(box.clientWidth || 680));
+  box.innerHTML = candle(d.rows, null, d.pk, W, {band: [d.fb, d.rows.length - 1], bandLabel: '平行線 ' + r.L + '日',
+                                                 marks: d.ev, pl: '山'});
+}
+function draw() {
+  document.getElementById('thead').innerHTML = COLS.map(function (c) {
+    const ar = (c.k && st.sortK === c.k) ? ' <span class="ar">' + (st.sortDir > 0 ? '▲' : '▼') + '</span>' : '';
+    return '<th class="' + (c.k ? 's ' : '') + c.cls + '"' + (c.k ? ' data-k="' + c.k + '" title="クリックで並べ替え（昇順→降順→既定の並び）"' : '')
+         + '>' + c.t + ar + '</th>';
+  }).join('');
+  cur = ROWS.filter(passes);
+  if (st.sortK) cur = cur.slice().sort(cmp);   // 見出しを押すまでは Python 側の既定の並びのまま
+  document.getElementById('tbody').innerHTML = cur.length ? cur.map(rowHtml).join('')
+    : '<tr><td colspan="' + COLS.length + '" class="empty">' + (ROWS.length
+        ? '該当なし。条件に合う銘柄がない（「リセット」で全 ' + ROWS.length + ' 件に戻せる）。'
+        : '該当なし（基準日に「急落後の平行線」の状態にある銘柄が無い）。') + '</td></tr>';
+  document.getElementById('cnt').textContent = '表示 ' + cur.length + ' / ' + ROWS.length + ' 件';
+  seg('seg-k', KINDS.map(function (k) {
+    return [k[0], k[1], k[0] ? count(function (r) { return r.ks.indexOf(k[0]) >= 0; }) : ROWS.length];
+  }), 'k');
+  const mk = [];
+  ROWS.forEach(function (r) { if (r.mk && mk.indexOf(r.mk) < 0) mk.push(r.mk); });
+  mk.sort();
+  seg('seg-mkt', [['', 'すべて', ROWS.length]].concat(mk.map(function (m) {
+    return [m, m, count(function (r) { return r.mk === m; })];
+  })), 'mkt');
+  seg('seg-liq', LIQS.map(function (x) {
+    return [x[0], x[1], x[0] ? count(function (r) { return has(r.to) && r.to >= parseFloat(x[0]); }) : ROWS.length];
+  }), 'liq');
+  document.querySelectorAll('.tg').forEach(function (e) {
+    const v = !!st[e.getAttribute('data-k')];
+    e.classList.toggle('on', v);
+    e.setAttribute('aria-pressed', String(v));
+  });
+  drawDet();
+}
+function kpis() {
+  const c = META.counts, u = META.unjudged;
+  const k = [
+    ['S高きっかけ', c.sh, '件', 'うち急騰にも当たる ' + c.both + '件'],
+    ['急騰きっかけ', c.up, '件', '一覧は全 ' + c.rows + '件（両方に当たる銘柄は1行）'],
+    ['窓に収まらない波', u.sh + u.up, '件', 'S高 ' + u.sh + '件・急騰 ' + u.up + '件。日足 ' + WINDOW_DAYS
+       + '営業日の窓では第1波か判定できない（波が長い）ので載せていない'],
+    ['日足の窓', WINDOW_DAYS, '営業日', META.from + '〜' + META.to + '（日付指定の一括取得）']];
+  document.getElementById('kpis').innerHTML = k.map(function (x) {
+    return '<div class="kpi"><div class="l">' + esc(x[0]) + '</div><div class="v">' + x[1] + '<small>' + esc(x[2])
+         + '</small></div><div class="s">' + esc(x[3]) + '</div></div>';
+  }).join('');
+}
+(function init() {
+  document.getElementById('tbody').addEventListener('click', function (e) {
+    const tr = e.target.closest('tr[data-rc]');
+    if (!tr) return;
+    const rc = tr.getAttribute('data-rc');
+    st.open = (st.open === rc) ? null : rc;
+    draw();
+  });
+  document.getElementById('thead').addEventListener('click', function (e) {
+    const th = e.target.closest('th.s');
+    if (!th) return;
+    const k = th.getAttribute('data-k');
+    if (st.sortK === k) {
+      if (st.sortDir === 1) st.sortDir = -1; else { st.sortK = null; st.sortDir = 1; }
+    } else { st.sortK = k; st.sortDir = 1; }
+    draw();
+  });
+  [['seg-k', 'k'], ['seg-mkt', 'mkt'], ['seg-liq', 'liq']].forEach(function (p) {
+    document.getElementById(p[0]).addEventListener('click', function (e) {
+      const b = e.target.closest('button');
+      if (!b) return;
+      st[p[1]] = b.getAttribute('data-v');
+      draw();
+    });
+  });
+  document.querySelectorAll('.tg').forEach(function (e) {
+    const k = e.getAttribute('data-k');
+    const flip = function () { st[k] = !st[k]; draw(); };
+    e.addEventListener('click', flip);
+    e.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); flip(); }
+    });
+  });
+  document.getElementById('f-q').addEventListener('input', function (e) { st.q = e.target.value.trim(); draw(); });
+  document.getElementById('f-reset').onclick = function () {
+    Object.assign(st, {k: '', mkt: '', liq: '', man: false, q: '', sortK: null, sortDir: 1, open: null});
+    document.getElementById('f-q').value = '';
+    draw();
+  };
+  let rz = null;
+  window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(drawDet, 150); });
+  kpis();
+  draw();
+})();
+</script>"""
+
+# flat.json の rows のキー（ROWS と同じ短い名前。チャートの系列は入れない）
+FLAT_KEYS = {
+    "rc": "コード（J-Quants の5桁）", "c": "コード（表示）", "n": "銘柄名", "dn": "表示名（NFKC）",
+    "mk": "市場", "sec": "33業種", "ks": "きっかけ（S高・急騰）",
+    "tr": "きっかけごとの波: k 種類・d0 最初の日・de 最後の日・ns 日数・b 波の前日の終値・p 山・pkd 山の日・"
+          "su 急騰幅%・fp 山から%・ag 波の最後の日から基準日までの営業日数",
+    "su": "急騰幅%（先頭のきっかけ）", "fp": "山から%（先頭のきっかけ）", "ag": "波から（営業日・先頭のきっかけ）",
+    "d0": "波の最初の日（先頭のきっかけ）", "L": "平行線の長さ（営業日）", "lw": "平行線の幅%（最大÷最小−1）",
+    "lo": "平行線が窓の最初の日まで届いた（実際はもっと長い）", "to": "20日平均売買代金（億円）",
+    "px": "基準日の終値（調整済み）", "mcl": "材料分類（手入力・未＝未入力）",
+    "edt": "決算発表日", "es": "決算日の出所", "ed": "決算までの営業日数（土日のみ考慮）",
+}
+
+
 def flat_evidence(docs: Optional[str] = None) -> Dict[str, Any]:
     """長期検証の集計（docs/data/backtest_flat.json）から画面の文と数字（flat_monitor.evidence）。"""
     return flat_monitor.evidence(os.path.join(docs or DOCS_DIR, "data", "backtest_flat.json"))
+
+
+def _flat_lead(ev: Dict[str, Any]) -> str:
+    """監視ページの上部に必ず出す文（折りたたまない）と、長期検証のページへのリンク。"""
+    lines = "\n".join(f"    <p>{html_escape(x)}</p>" for x in flat_monitor.evidence_lines(ev))
+    return (lines + '\n    <p><a href="./backtest_flat.html">長期検証のページ（S高後の平行線パターン・2016-12〜）を見る →</a></p>')
+
+
+def _flat_page(target: str, window: str, lead: str, body: str, consts: str, generated: str) -> str:
+    head = _HTML_OPEN.replace("@@TITLE@@", "S高後の平行線 (wbagger-screener)") + _STYLE + _FLAT_CSS + _FLAT_HEAD
+    for k, v in {"RAIL": rail_html("./flat.html"), "TARGET": target, "WINDOW": window,
+                 "GENERATED": generated, "LEAD": lead}.items():
+        head = head.replace(f"@@{k}@@", v)
+    foot = _FLAT_FOOT.replace("@@WINDOW@@", window)
+    html = head + body.replace("@@SPARK_BEFORE@@", str(flat_monitor.SPARK_BEFORE)) + foot
+    if consts:
+        html += ("<script>\n" + consts + "</script>\n" + _CHART_JS + "\n"
+                 + _FLAT_JS.replace("@@SHARED@@", _js_defs(_TABLE_JS, FLAT_SHARED_JS)))
+    html += "\n</body></html>\n"
+    left = re.findall(r"@@[A-Z_]+@@", html)
+    if left:
+        raise ValueError(f"テンプレの置き換え漏れ: {sorted(set(left))}")
+    return html
+
+
+def render_flat(target: str, res: Dict[str, Any], crit: Optional[Dict[str, Any]] = None,
+                docs: Optional[str] = None) -> Dict[str, Any]:
+    """docs/data/flat.json（一覧の値）と docs/flat.html を書く。res は flat_monitor.scan() の戻り値（行に手入力を足したもの）。"""
+    crit = crit or DEFAULT_CRITERIA
+    docs = docs or DOCS_DIR
+    os.makedirs(os.path.join(docs, "data"), exist_ok=True)
+    ev = flat_evidence(docs)
+    now = dt.datetime.now(JST)
+    rows = res["rows"]
+    for r in rows:
+        r["dn"] = display_name(r.get("n", ""))
+    disp = lambda xs: [disp_code(c) for c in xs]   # noqa: E731
+    unj = {flat_monitor.KIND_SH: disp(res["unjudged"][flat_monitor.KIND_SH]),
+           flat_monitor.KIND_UP: disp(res["unjudged"][flat_monitor.KIND_UP])}
+    young = {k: disp(v) for k, v in res["young"].items()}
+    payload = {"generated_at": now.isoformat(timespec="seconds"), "data_date": target, "error": None,
+               "window": {"days": res["days"], "from": res["from"], "to": res["to"]},
+               "universe": res["codes"], "counts": res["counts"],
+               "unjudged": unj, "young": young,
+               "evidence": {k: ev.get(k) for k in ("ok", "period", "diff", "t", "liq_diff", "liq_t", "cut_oku",
+                                                   "s20_first", "s20_last")},
+               "rows": rows, "keys": FLAT_KEYS}
+    with open(os.path.join(docs, "data", "flat.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    earn_days = int(crit.get("earnings_skip_bdays", DEFAULT_CRITERIA["earnings_skip_bdays"]))
+    meta = {"counts": res["counts"], "from": res["from"], "to": res["to"],
+            "unjudged": {"sh": len(unj[flat_monitor.KIND_SH]), "up": len(unj[flat_monitor.KIND_UP])}}
+    mat_class = dict(zip(MATERIAL_CLASSES, ["m-up", "m-deal", "m-theme", "m-unk"]))
+    consts = (
+        f"const DATA = {_json_script(res['charts'], compact=True)};\n"
+        f"const ROWS = {_json_script(rows)};\n"
+        f"const TARGET = {_json_script(target)};\n"
+        f"const META = {_json_script(meta)};\n"
+        f"const MATERIAL_UNSET = {_json_script(MATERIAL_UNSET)};\n"
+        f"const NA = {_json_script(NA)};\n"
+        f"const CHART_KEYS = {_json_script(CHART_KEYS)};\n"
+        f"const MAT_CLASS = {_json_script(mat_class)};\n"
+        f"const EARN_DAYS = {earn_days};\n"
+        f"const SPARK_BEFORE = {flat_monitor.SPARK_BEFORE};\n"
+        f"const WINDOW_DAYS = {int(res['days'])};\n"
+    )
+    window = f"{res['days']}営業日（{res['from']}〜{res['to']}）"
+    html = _flat_page(target, window, _flat_lead(ev), _FLAT_BODY, consts, now.strftime("%Y-%m-%d %H:%M"))
+    with open(os.path.join(docs, "flat.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+    print(f"[ok] 出力完了: {os.path.join(docs, 'flat.html')}, {os.path.join(docs, 'data', 'flat.json')} "
+          f"({len(rows)}件・{len(html.encode('utf-8')) / 1e6:.2f}MB)")
+    if not ev.get("ok"):
+        print(f"[warn] 長期検証の集計を読めなかった（{ev.get('reason')}）。検証の数字は出していない")
+    return payload
+
+
+def render_flat_error(target: str, reason: str, docs: Optional[str] = None) -> None:
+    """監視ページを作れなかったとき: flat.json に error、flat.html に「生成に失敗した（理由）」（黙って古いページを残さない）。"""
+    docs = docs or DOCS_DIR
+    os.makedirs(os.path.join(docs, "data"), exist_ok=True)
+    now = dt.datetime.now(JST)
+    with open(os.path.join(docs, "data", "flat.json"), "w", encoding="utf-8") as f:
+        json.dump({"generated_at": now.isoformat(timespec="seconds"), "data_date": target,
+                   "error": reason, "rows": []}, f, ensure_ascii=False, indent=1)
+    body = ('  <div class="card"><div class="err">生成に失敗した（' + html_escape(reason)
+            + '）</div><div class="ref">一覧は出していない。次の実行で作り直す。既存のページ（S高押し目）は先に書き出してある。</div></div>\n')
+    html = _flat_page(target, "—", _flat_lead(flat_evidence(docs)), body, "", now.strftime("%Y-%m-%d %H:%M"))
+    with open(os.path.join(docs, "flat.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+
+
+def flat_days(jq: JQuants, target: str, n: int = flat_monitor.WINDOW) -> List[str]:
+    """基準日までの n 営業日（古い順）。営業日カレンダー 1リクエスト（祝日を問い合わせないため）。"""
+    lo = (dt.datetime.strptime(target, "%Y-%m-%d").date()
+          - dt.timedelta(days=flat_monitor.CAL_SPAN_DAYS)).isoformat()
+    cal = api(jq, "/markets/calendar", {"from": lo, "to": target})
+    days = flat_monitor.business_days(cal, target, n)
+    if not days or days[-1] != target:
+        raise RuntimeError(f"営業日カレンダーに基準日 {target} が無い（受信 {len(cal or [])}行）")
+    if len(days) < n:
+        raise RuntimeError(f"営業日カレンダーの営業日が {len(days)}/{n} 日しか無い")
+    return days
+
+
+def flat_store_from_cache(cache: Dict[str, List[Dict[str, Any]]], uni_codes: set,
+                          prodcat: Optional[Dict[str, str]] = None):
+    """index の走査で取った日付一括の日足を、監視ページ用に縮めて写す（cache を空にする前に呼ぶ）。
+    母集団は対象市場の普通株（内国株・コードの5桁目が 0＝長期検証と同じ）。失敗したら例外を返す（止めない）。"""
+    try:
+        prodcat = prodcat or {}
+        store = flat_monitor.DayStore(c for c in uni_codes if flat_monitor.common_stock(c, prodcat.get(c)))
+        for ds, rows in cache.items():
+            if rows:
+                store.add(ds, rows)
+        return store
+    except Exception as e:
+        print(f"[warn] 平行線の監視ページ用に日足を写せなかった: {e}")
+        return e
+
+
+def build_flat_page(jq: JQuants, target: str, store: Any, names: Dict[str, str], mkt: Dict[str, str],
+                    sec: Dict[str, str], ecal: Optional[Dict[str, str]] = None,
+                    crit: Optional[Dict[str, Any]] = None, docs: Optional[str] = None,
+                    manual_dir: Optional[str] = None) -> bool:
+    """監視ページ（docs/flat.html・docs/data/flat.json）。index.html・latest.json を書いた後に呼ぶ。
+    足りない日だけ日付指定で取る（毎日 約+191リクエスト＝カレンダー1＋190日）。失敗しても例外を外に出さない
+    （flat.html に「生成に失敗した（理由）」・flat.json に error・ログに [warn]）。"""
+    docs = docs or DOCS_DIR
+    try:
+        if not isinstance(store, flat_monitor.DayStore):
+            raise RuntimeError(f"日足を写せなかった（{store}）")
+        days = flat_days(jq, target)
+        fetched = 0
+        for d in days:
+            if d in store.days:
+                continue
+            rows = api(jq, "/equities/bars/daily", {"date": d})
+            if not rows:
+                raise RuntimeError(f"{d} の日足が空だった（営業日カレンダーでは営業日）")
+            store.add(d, rows)
+            fetched += 1
+        res = flat_monitor.scan(store, days, names, mkt, sec)
+        today = dt.datetime.strptime(target, "%Y-%m-%d").date()
+        for r in res["rows"]:
+            man = load_manual(r["rc"], manual_dir)
+            mc = str(man.get("material_class") or "").strip()
+            r["mcl"] = mc if mc else MATERIAL_UNSET
+            r["edt"], r["es"], r["ed"] = earn_info(man, r["rc"], ecal, today)
+        render_flat(target, res, crit, docs)
+        c, u = res["counts"], res["unjudged"]
+        print(f"[ok] 平行線の監視ページ: {c['rows']}件（S高 {c['sh']}・急騰 {c['up']}・両方 {c['both']}）"
+              f" / 窓 {len(days)}営業日（{days[0]}〜{days[-1]}・追加で取った日 {fetched}）"
+              f" / 窓に収まらない波 S高 {len(u[flat_monitor.KIND_SH])}・急騰 {len(u[flat_monitor.KIND_UP])}")
+        return True
+    except Exception as e:
+        print(f"[warn] 平行線の監視ページを作れなかった: {type(e).__name__}: {e}")
+        try:
+            render_flat_error(target, f"{type(e).__name__}: {e}"[:300], docs)
+        except Exception as e2:
+            print(f"[warn] 失敗の表示も書けなかった: {e2}")
+        return False
 
 
 def main() -> int:
@@ -2492,7 +2978,8 @@ def main() -> int:
         return 1
     print(f"[ok] 対象日={target} / 前日={prev}")
 
-    uni_codes, names, mkt, sec = market_universe(jq, target, crit["markets"])
+    prodcat: Dict[str, str] = {}
+    uni_codes, names, mkt, sec = market_universe(jq, target, crit["markets"], prodcat=prodcat)
     if not uni_codes:
         # ここで止めないと「市場で絞らない」フォールバックが効いて全市場が母集団になり、
         # 見出しと中身が食い違ったまま何時間も走る
@@ -2502,7 +2989,9 @@ def main() -> int:
     shortlist, chg_all = build_shortlist(jq, target, prev, uni_codes, sh_map, crit, cache)
     ecal = earnings_map(jq, dt.datetime.strptime(target, "%Y-%m-%d").date())
     req_before_codes = REQ["n"]
-    # 走査用の日付一括バーは以後使わないので解放（銘柄別ループのメモリを空ける）
+    # 走査で取った日付一括バーは、監視ページ（平行線）用に対象の銘柄だけ数値の配列へ縮めて写す（同じ日を2回取らない）。
+    # 元の行（1日 約4,447行の辞書）は以後使わないので解放（銘柄別ループのメモリを空ける）
+    flat_store = flat_store_from_cache(cache, uni_codes, prodcat)
     cache.clear()
     for it in shortlist:
         it["date_target"] = target
@@ -2532,9 +3021,14 @@ def main() -> int:
 
     render(target, records, crit, dropped=len(failed), decisions=decisions,
            dec_error=DEC_ERR["msg"])
+    n_codes = REQ["n"] - req_before_codes
+    t_list = time.time() - t0
+    # 監視ページ（平行線）は index.html・latest.json を書いた後。失敗しても既存ページの生成・コミットは止めない
+    build_flat_page(jq, target, flat_store, names, mkt, sec, ecal, crit)
+    n_flat = REQ["n"] - req_before_codes - n_codes
     print(f"[ok] APIリクエスト(論理) 合計 {REQ['n']} 回"
-          f"（抽出まで {req_before_codes} / 銘柄別 {REQ['n'] - req_before_codes}）"
-          f" / 所要 {time.time() - t0:.0f}秒")
+          f"（抽出まで {req_before_codes} / 銘柄別 {n_codes} / 平行線 {n_flat}）"
+          f" / 所要 {time.time() - t0:.0f}秒（一覧まで {t_list:.0f}秒）")
     if failed:
         print(f"[warn] 解析失敗 {len(failed)}件: {', '.join(failed[:20])}"
               f"{' ほか' if len(failed) > 20 else ''}")
