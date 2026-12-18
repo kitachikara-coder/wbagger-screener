@@ -31,6 +31,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+import flat_monitor          # 平行線の表示（カード ⑤ の「今回のS高の前」・監視ページ）。判定は flat_pattern.py だけ
+
 try:
     import yaml
 except ImportError:
@@ -491,6 +493,22 @@ def earnings_map(jq: JQuants, today: Optional[dt.date] = None) -> Dict[str, str]
     cal = pick_next_earnings(rows, today)
     print(f"[ok] 決算発表予定(翌営業日分のみの限定フィード): 受信{len(rows or [])}件 → 未来{len(cal)}件")
     return cal
+
+
+def earn_info(manual: Dict[str, Any], code: str, ecal: Optional[Dict[str, str]],
+              today: dt.date) -> Tuple[Optional[str], Optional[str], Optional[int]]:
+    """決算発表日 (日付, 出所, 営業日数)。手入力を優先し、無ければ earnings-calendar（翌営業日分のみの限定フィード）。
+    一覧のカードと監視ページが同じ規則で出す。"""
+    m_ed = _norm_date(manual.get("earnings_date"))
+    if m_ed is not None:
+        edate = m_ed.isoformat()
+        src = "確定" if manual.get("earnings_date_confirmed") else "推定"
+    elif (ecal or {}).get(code):
+        # 契約 P2:「YAML優先 → なければ earnings-calendar（"推定" と明示）」
+        edate, src = ecal[code], "推定(API)"
+    else:
+        edate, src = None, None
+    return edate, src, days_to_earnings(edate, today)
 
 
 def days_to_earnings(edate: Any, today: dt.date) -> Optional[int]:
@@ -1110,6 +1128,20 @@ def resample_weekly(dates, opens, highs, lows, closes):
     return wd, wo, wh, wl, wc
 
 
+def card_before(rows: List[Dict[str, Any]], sh_date: Optional[str]) -> Dict[str, Any]:
+    """カード ⑤ の「今回のS高の前」（flat_monitor.before_wave）。rows は取引の無い日も含む日足（古い順）。
+    計算で落ちても銘柄ごと落とさない（項目を「—」にして error に理由）。追加API 0。"""
+    try:
+        return flat_monitor.before_wave([h.get("Date", "") for h in rows],
+                                        [fnum(h.get("AdjH")) for h in rows], [fnum(h.get("AdjL")) for h in rows],
+                                        [fnum(h.get("AdjC")) for h in rows],
+                                        [str(h.get("UL")) == "1" for h in rows], sh_date)
+    except Exception as e:
+        print(f"  [warn] 今回のS高の前を計算できない: {e}")
+        return {"t0": None, "nsh": None, "quiet_pct": None, "flat": None, "flat_open": False,
+                "prev": None, "bars": len(rows), "error": str(e)[:200]}
+
+
 def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
                       mkt: Dict[str, str], crit: Dict[str, Any],
                       sec: Optional[Dict[str, str]] = None,
@@ -1145,19 +1177,14 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
     rec["material_class"] = mc if mc else MATERIAL_UNSET
 
     # 決算発表日: 手入力を優先し、無ければ earnings-calendar（翌営業日分のみの限定フィード）
-    m_ed = _norm_date(manual.get("earnings_date"))
-    if m_ed is not None:
-        rec["earn_date"] = m_ed.isoformat()
-        rec["earn_src"] = "確定" if manual.get("earnings_date_confirmed") else "推定"
-    elif (ecal or {}).get(code):
-        # 契約 P2:「YAML優先 → なければ earnings-calendar（"推定" と明示）」
-        rec["earn_date"] = ecal[code]
-        rec["earn_src"] = "推定(API)"
-    rec["earn_bdays"] = days_to_earnings(rec["earn_date"], today)
+    rec["earn_date"], rec["earn_src"], rec["earn_bdays"] = earn_info(manual, code, ecal, today)
 
     frm = (today - dt.timedelta(days=760)).strftime("%Y-%m-%d")
     hist = api(jq, "/equities/bars/daily",
                {"code": code, "from": frm, "to": item["date_target"]})
+    # 取引の無い日（四本値が空の行）も含めた営業日の並び。カード ⑤ の「今回のS高の前」（波・平行線）は
+    # DEFS.md の営業日で数えるのでこちらを使う。下の一覧・チャートの系列は今までどおり取引のあった日だけ
+    days_all = sorted(hist, key=lambda h: h.get("Date", ""))
     hist = [h for h in hist if fnum(h.get("AdjC")) is not None]
     hist.sort(key=lambda h: h.get("Date", ""))
     dates = [h.get("Date", "") for h in hist]
@@ -1286,6 +1313,7 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
                   "volx": rec["volume_x"], "po": rec["ma_perfect_order"],
                   "macd": rec["macd_cross"], "stop_loss": rec["stop_loss"]},
         "taboo": rec["taboo_reason"], "taboo_hit": rec["taboo_hit"],
+        "before": card_before(days_all, item.get("sh_date")),   # 2026-12-18 追加（⑤ の先頭・表示のみ）
     }
     # 画面の表示だけに使う値（一覧の「S高からの日数」・ミニチャート・チャートの S高日の位置）。
     # latest.json には出さない（render が落とす）
@@ -2060,9 +2088,29 @@ function secFunda(r, c) {
          + '決算日は手入力（manual の earnings_date）が主。API は翌営業日発表分しか返さない。');
   return h + '</div>';
 }
+function beforeHtml(b) {
+  // 今回のS高の前（2026-12-18 追加・表示のみ）。計算できない項目は「—」（0 と書かない）
+  b = b || {};
+  const pv = b.prev, items = [];
+  items.push('前60営業日の値幅 ' + (has(b.quiet_pct) ? pct(b.quiet_pct) : NAH));
+  items.push('直前の平行線 ' + (has(b.flat) ? b.flat + '営業日' + (b.flat_open ? '以上（取得した日足の最初から）' : '') : NAH));
+  items.push('今回の波 ' + (has(b.nsh) ? b.nsh + '日（' + esc(md(b.t0)) + '〜）' : NAH));
+  items.push('前回の波 ' + (!has(b.t0) ? NAH : pv ? esc(pv.te) + '（今回の波の' + pv.gap + '営業日前）'
+                                      : 'なし（取得した日足 ' + b.bars + '本の中）'));
+  if (pv) items.push(pv.half === true ? '前回の山から上げ幅の半分以上を戻した'
+                   : pv.half === false ? '前回の山から上げ幅の半分は戻していない' : '前回の波からの形 ' + NAH);
+  return '<div style="margin-bottom:10px"><b>今回のS高の前</b><div class="pos" style="margin-top:6px">'
+       + items.map(function (x) { return '<span>' + x + '</span>'; }).join('') + '</div>'
+       + ref((BEFORE_NOTE ? esc(BEFORE_NOTE) + '。' : '')
+             + '波＝S高日どうしの間隔が5営業日以内のまとまり（下の表のエピソード〔20営業日の区切り〕とは別の数え方）。'
+             + '値幅＝波の開始日の前60営業日の 最高値÷最安値−1。平行線＝波の開始日の前日から遡って、終値が15%の幅に収まり続けた営業日数。'
+             + '前回の波の「何営業日前」は、その波の最後の S高日から今回の波の最初の S高日まで。') + '</div>';
+}
 function secEp(r, c) {
   const e = c.episodes || [];
   let h = '<div class="sec"><h3><span class="n">5</span>この銘柄の過去のS高 <span class="hint">参考のみ・予測に使わない</span></h3>';
+  h += beforeHtml(c.before);
+  h += '<b>過去2年のS高エピソード</b>';
   if (!e.length) h += '<div class="sub">過去2年に完了したS高エピソードなし</div>';
   else h += '<table class="m"><thead><tr><th>S高日</th><th>その後の最大の押し</th><th>最大の押しから5営業日後</th></tr></thead><tbody>'
           + e.map(function (x) { return '<tr><td>' + esc(x.d) + '</td><td>' + fx(x.dd, 1, '%') + '</td><td>' + sg(x.r5, 1, '%') + '</td></tr>'; }).join('')
@@ -2408,6 +2456,7 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
         f"const EARN_DAYS = {earn_days};\n"
         f"const LIQ_OKU = {LIQ_OKU_DEFAULT:g};\n"
         f"const TABOO_EQ_MAX = {float(taboo_eq):g};\n"
+        f"const BEFORE_NOTE = {_json_script(flat_evidence(docs).get('before_note', ''))};\n"
     )
     html = (head + "<script>\n" + consts + "</script>\n" + _CHART_JS + "\n" + _TABLE_JS
             + "\n</body></html>\n")
@@ -2415,6 +2464,12 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
         f.write(html)
     print(f"[ok] 出力完了: {os.path.join(docs, 'index.html')}, "
           f"{os.path.join(docs, 'data', 'latest.json')} ({len(records)}件)")
+
+
+# 長期検証の集計（docs/data/backtest_flat.json）から、カード ⑤ の注記の文（2026-12-18）
+def flat_evidence(docs: Optional[str] = None) -> Dict[str, Any]:
+    """長期検証の集計（docs/data/backtest_flat.json）から画面の文と数字（flat_monitor.evidence）。"""
+    return flat_monitor.evidence(os.path.join(docs or DOCS_DIR, "data", "backtest_flat.json"))
 
 
 def main() -> int:

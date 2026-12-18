@@ -125,43 +125,58 @@ def flat_span(close, width: float = FLAT_W, cap: int = L_CAP) -> np.ndarray:
     return out
 
 
-def first_waves(high, low, close_ff, events, retr: float = RETR, quiet: int = QUIET,
-                gap: int = GAP, ext: int = PEAK_EXT) -> List[Dict[str, Any]]:
-    """第1波の一覧。各要素は添字（その銘柄の日足の何本目か）で返す。
-    t0 始まり・te 最後の事象の日・nsh 事象の日数・t2 次の波の始まり（無ければ None）・end 次の波の前日（無ければ最後の日）
-    tpk 山の日・P 山・B 基準・tcr 急落した日（無ければ None）・quiet 前60営業日の 最高値÷最安値−1・surge P÷B−1"""
+def wave_shape(high, low, close_ff, cc: Sequence[int], t2: Optional[int], retr: float = RETR,
+               quiet: int = QUIET, ext: int = PEAK_EXT) -> Optional[Dict[str, Any]]:
+    """1つの波の形（第1波かどうかは問わない）。cc はその波の事象の日の添字（古い順）・t2 は次の波の始まり（無ければ None）。
+    first_waves() の1件と同じ辞書（t0・te・nsh・t2・end・tpk・P・B・tcr・quiet・surge）。
+    基準 B（t0 の前日の終値）が無い（t0 が 0）か、山を探す範囲に高値が1つも無ければ None。
+    quiet は前 quiet 本ぶんの日足があるときだけ（足りなければ nan）。
+    第1波の判定（first_waves）と、カードの「前回の波からの形」（表示）が同じ関数を使う。"""
     h, l, cf = _f(high), _f(low), _f(close_ff)
     n = cf.size
+    t0, te = int(cc[0]), int(cc[-1])
+    if t0 < 1 or te >= n:
+        return None
+    pe = min(n - 1, te + ext)
+    if t2 is not None:
+        pe = min(pe, t2 - 1)
+    seg = h[t0:pe + 1]
+    B = cf[t0 - 1]
+    if not np.isfinite(seg).any():      # 事象の日には高値があるので起きない（念のため）
+        return None
+    tpk = t0 + int(np.nanargmax(seg))
+    P = float(h[tpk])
+    end = (t2 - 1) if t2 is not None else n - 1
+    thr = B + retr * (P - B)
+    with np.errstate(invalid="ignore"):
+        after = np.flatnonzero(cf[tpk + 1:end + 1] <= thr)
+    tcr: Optional[int] = (tpk + 1 + int(after[0])) if after.size else None
+    quiet_v = float("nan")
+    if t0 >= quiet:
+        qh, ql = h[t0 - quiet:t0], l[t0 - quiet:t0]
+        if np.isfinite(qh).any() and np.isfinite(ql).any():
+            quiet_v = float(np.nanmax(qh) / np.nanmin(ql) - 1)
+    return dict(t0=t0, te=te, nsh=len(cc), t2=t2, end=end, tpk=tpk, P=P, B=float(B),
+                tcr=tcr, quiet=quiet_v, surge=P / float(B) - 1)
+
+
+def first_waves(high, low, close_ff, events, retr: float = RETR, quiet: int = QUIET,
+                gap: int = GAP, ext: int = PEAK_EXT) -> List[Dict[str, Any]]:
+    """第1波の一覧。各要素は添字（その銘柄の日足の何本目か）で返す（中身は wave_shape()）。
+    t0 始まり・te 最後の事象の日・nsh 事象の日数・t2 次の波の始まり（無ければ None）・end 次の波の前日（無ければ最後の日）
+    tpk 山の日・P 山・B 基準・tcr 急落した日（無ければ None）・quiet 前60営業日の 最高値÷最安値−1・surge P÷B−1"""
     cl = clusters(events, gap)
     out: List[Dict[str, Any]] = []
     for j, cc in enumerate(cl):
-        t0, te = cc[0], cc[-1]
+        t0 = cc[0]
         if t0 < quiet:
             continue
         if j > 0 and t0 - cl[j - 1][-1] <= quiet:
             continue
         t2: Optional[int] = cl[j + 1][0] if j + 1 < len(cl) else None
-        pe = min(n - 1, te + ext)
-        if t2 is not None:
-            pe = min(pe, t2 - 1)
-        seg = h[t0:pe + 1]
-        B = cf[t0 - 1]
-        if not np.isfinite(seg).any():      # 事象の日には高値があるので起きない（念のため）
-            continue
-        tpk = t0 + int(np.nanargmax(seg))
-        P = float(h[tpk])
-        end = (t2 - 1) if t2 is not None else n - 1
-        thr = B + retr * (P - B)
-        with np.errstate(invalid="ignore"):
-            after = np.flatnonzero(cf[tpk + 1:end + 1] <= thr)
-        tcr: Optional[int] = (tpk + 1 + int(after[0])) if after.size else None
-        qh, ql = h[t0 - quiet:t0], l[t0 - quiet:t0]
-        if np.isfinite(qh).any() and np.isfinite(ql).any():
-            quiet_v = float(np.nanmax(qh) / np.nanmin(ql) - 1)
-        else:
-            quiet_v = float("nan")
-        out.append(dict(t0=t0, te=te, nsh=len(cc), t2=t2, end=end, tpk=tpk, P=P, B=float(B),
-                        tcr=tcr, quiet=quiet_v, surge=P / float(B) - 1))
+        w = wave_shape(high, low, close_ff, cc, t2, retr=retr, quiet=quiet, ext=ext)
+        if w is not None:
+            out.append(w)
     return out
 
 
