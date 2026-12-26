@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-06-29T09:29:13+09:00",
-  "period": "2024-05-30〜2026-06-29",
-  "codes": 595,
+  "generated_at": "2026-12-26T14:56:14+09:00",
+  "period": "2024-11-26〜2026-12-26",
+  "codes": 596,
   "params": {
     "target_up": 0.2,
     "stop_dn": -0.08
@@ -11,19 +11,19 @@
       "label": "ベース(全日)",
       "w": {
         "5": {
-          "n": 161198,
-          "reach20_pct": 2.7,
-          "expectancy_pct": 0.0
+          "n": 161334,
+          "reach20_pct": 2.4,
+          "expectancy_pct": -0.09
         },
         "10": {
-          "n": 158388,
-          "reach20_pct": 6.0,
-          "expectancy_pct": 0.0
+          "n": 158524,
+          "reach20_pct": 5.1,
+          "expectancy_pct": -0.23
         },
         "20": {
-          "n": 152768,
-          "reach20_pct": 12.0,
-          "expectancy_pct": 0.0
+          "n": 152904,
+          "reach20_pct": 9.7,
+          "expectancy_pct": -0.31
         }
       }
     },
@@ -31,19 +31,19 @@
       "label": "S高",
       "w": {
         "5": {
-          "n": 1251,
-          "reach20_pct": 27.4,
-          "expectancy_pct": 2.57
+          "n": 1153,
+          "reach20_pct": 25.9,
+          "expectancy_pct": 1.65
         },
         "10": {
-          "n": 1226,
-          "reach20_pct": 30.8,
-          "expectancy_pct": 2.57
+          "n": 1140,
+          "reach20_pct": 28.9,
+          "expectancy_pct": 1.55
         },
         "20": {
-          "n": 1184,
-          "reach20_pct": 33.9,
-          "expectancy_pct": 2.82
+          "n": 1096,
+          "reach20_pct": 30.4,
+          "expectancy_pct": 1.45
         }
       }
     },
@@ -51,19 +51,19 @@
       "label": "S高+PO",
       "w": {
         "5": {
-          "n": 393,
-          "reach20_pct": 30.0,
-          "expectancy_pct": 3.63
+          "n": 264,
+          "reach20_pct": 30.7,
+          "expectancy_pct": 3.11
         },
         "10": {
-          "n": 393,
-          "reach20_pct": 34.4,
-          "expectancy_pct": 3.37
+          "n": 264,
+          "reach20_pct": 34.5,
+          "expectancy_pct": 2.93
         },
         "20": {
-          "n": 388,
-          "reach20_pct": 37.6,
-          "expectancy_pct": 3.68
+          "n": 261,
+          "reach20_pct": 35.2,
+          "expectancy_pct": 2.75
         }
       }
     },
@@ -71,19 +71,19 @@
       "label": "S高+タブー除外",
       "w": {
         "5": {
-          "n": 662,
-          "reach20_pct": 28.9,
-          "expectancy_pct": 3.29
+          "n": 611,
+          "reach20_pct": 26.0,
+          "expectancy_pct": 1.95
         },
         "10": {
-          "n": 647,
-          "reach20_pct": 32.6,
-          "expectancy_pct": 3.45
+          "n": 603,
+          "reach20_pct": 29.9,
+          "expectancy_pct": 1.91
         },
         "20": {
-          "n": 623,
-          "reach20_pct": 36.1,
-          "expectancy_pct": 3.83
+          "n": 577,
+          "reach20_pct": 31.4,
+          "expectancy_pct": 1.9
         }
       }
     },
@@ -91,19 +91,19 @@
       "label": "S高+ファンダ",
       "w": {
         "5": {
-          "n": 70,
-          "reach20_pct": 31.4,
-          "expectancy_pct": 4.48
+          "n": 77,
+          "reach20_pct": 33.8,
+          "expectancy_pct": 5.13
         },
         "10": {
-          "n": 69,
-          "reach20_pct": 34.8,
-          "expectancy_pct": 5.06
+          "n": 75,
+          "reach20_pct": 38.7,
+          "expectancy_pct": 5.44
         },
         "20": {
-          "n": 69,
-          "reach20_pct": 43.5,
-          "expectancy_pct": 6.41
+          "n": 72,
+          "reach20_pct": 41.7,
+          "expectancy_pct": 6.05
         }
       }
     },
@@ -111,19 +111,141 @@
       "label": "S高+全フィルタ",
       "w": {
         "5": {
-          "n": 32,
-          "reach20_pct": 37.5,
-          "expectancy_pct": 6.0
+          "n": 27,
+          "reach20_pct": 48.1,
+          "expectancy_pct": 8.84
         },
         "10": {
-          "n": 32,
-          "reach20_pct": 40.6,
-          "expectancy_pct": 6.57
+          "n": 27,
+          "reach20_pct": 51.9,
+          "expectancy_pct": 8.99
         },
         "20": {
-          "n": 32,
-          "reach20_pct": 53.1,
-          "expectancy_pct": 8.36
+          "n": 27,
+          "reach20_pct": 55.6,
+          "expectancy_pct": 10.03
+        }
+      }
+    }
+  },
+  "buckets_open": {
+    "base": {
+      "label": "ベース(全日)",
+      "w": {
+        "5": {
+          "n": 161334,
+          "reach20_pct": 2.1,
+          "expectancy_pct": -0.15
+        },
+        "10": {
+          "n": 158524,
+          "reach20_pct": 4.8,
+          "expectancy_pct": -0.28
+        },
+        "20": {
+          "n": 152904,
+          "reach20_pct": 9.5,
+          "expectancy_pct": -0.37
+        }
+      }
+    },
+    "A": {
+      "label": "S高",
+      "w": {
+        "5": {
+          "n": 1153,
+          "reach20_pct": 16.9,
+          "expectancy_pct": -0.85
+        },
+        "10": {
+          "n": 1140,
+          "reach20_pct": 20.4,
+          "expectancy_pct": -0.77
+        },
+        "20": {
+          "n": 1096,
+          "reach20_pct": 22.2,
+          "expectancy_pct": -0.77
+        }
+      }
+    },
+    "A_po": {
+      "label": "S高+PO",
+      "w": {
+        "5": {
+          "n": 264,
+          "reach20_pct": 21.2,
+          "expectancy_pct": 0.73
+        },
+        "10": {
+          "n": 264,
+          "reach20_pct": 25.0,
+          "expectancy_pct": 0.65
+        },
+        "20": {
+          "n": 261,
+          "reach20_pct": 26.8,
+          "expectancy_pct": 0.48
+        }
+      }
+    },
+    "A_notaboo": {
+      "label": "S高+タブー除外",
+      "w": {
+        "5": {
+          "n": 611,
+          "reach20_pct": 17.3,
+          "expectancy_pct": -0.51
+        },
+        "10": {
+          "n": 603,
+          "reach20_pct": 21.1,
+          "expectancy_pct": -0.41
+        },
+        "20": {
+          "n": 577,
+          "reach20_pct": 23.1,
+          "expectancy_pct": -0.25
+        }
+      }
+    },
+    "A_fund": {
+      "label": "S高+ファンダ",
+      "w": {
+        "5": {
+          "n": 77,
+          "reach20_pct": 24.7,
+          "expectancy_pct": 2.86
+        },
+        "10": {
+          "n": 75,
+          "reach20_pct": 29.3,
+          "expectancy_pct": 2.38
+        },
+        "20": {
+          "n": 72,
+          "reach20_pct": 31.9,
+          "expectancy_pct": 3.31
+        }
+      }
+    },
+    "A_full": {
+      "label": "S高+全フィルタ",
+      "w": {
+        "5": {
+          "n": 27,
+          "reach20_pct": 40.7,
+          "expectancy_pct": 6.54
+        },
+        "10": {
+          "n": 27,
+          "reach20_pct": 44.4,
+          "expectancy_pct": 6.72
+        },
+        "20": {
+          "n": 27,
+          "reach20_pct": 48.1,
+          "expectancy_pct": 7.79
         }
       }
     }
