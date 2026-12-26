@@ -11,7 +11,8 @@ GitHub Pages でブラウザ閲覧できる。
 ## 画面
 
 白カード型（2026-12-02〜。試作は `design/`）。上から 見出しのカード → KPI 4枚 → 絞り込み → 一覧 → 判断ログ。
-左のレールから 押し目検証（`backtest_dip.html`）・S高検証（`backtest.html`）・kabu-charts へ移れる。
+左のレール（公開5ページに共通・`site_nav.py`）から 平行線の監視ページ（`flat.html`）・押し目検証（`backtest_dip.html`）・
+S高検証（`backtest.html`）・平行線検証（`backtest_flat.html`）・kabu-charts へ移れる。検証の3ページは毎日は更新されない。
 外部の読み込み（CDN）は無い。
 
 ### 層A：ふるい一覧（9列）
