@@ -305,8 +305,9 @@ def test_dip_tables_come_from_the_json_and_only_star_rows_are_marked():
 # S高検証（backtest.html）
 # ----------------------------------------------------------------------
 SH_NOTES = [
-    "<b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。"
-    "期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。",
+    # 最初の2文は 2026-12-26 に本人の指示で「ベースとの差で読む」に直した（前は「期待値がプラスなら逆指値運用で優位」）
+    "<b>読み方</b>：到達率も期待値も、ベースとの差で読む。期待値が今の表と参考の表の両方でベースを上回るときだけ、その条件に優位があるとみなす。"
+    "母数nが小さいフィルタは統計的にブレる点に注意。",
     "フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。",
     "<b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。",
     "本結果は機械的検証であり投資助言ではない。最終判断は自己責任。",
@@ -345,7 +346,7 @@ def test_sh_page_shows_main_numbers_without_a_verdict():
             + _tile(f'{base["reach20_pct"]}%', "ベース(全日) 20日 +20%到達率") + _tile(f'{sh["reach20_pct"]}%', "S高 20日 +20%到達率")
             + _tile(f'{base["expectancy_pct"]:+.2f}%', "ベース(全日) 20日 期待値") + _tile(f'{sh["expectancy_pct"]:+.2f}%', "S高 20日 期待値")
             + "</div></div>") in html
-    for w in ("判定：", "合格", "結論", "採用", 'class="hl"', "有利", "買い", "おすすめ"):
+    for w in ("判定：", "合格", "結論", "採用", 'class="hl"', "有利", "買い", "おすすめ", "エッジがある", "プラスなら"):
         assert w not in html, f"元のページに無い判定・勧める言葉を足さない: {w}"
     assert html.index("<h1>") < html.index("<h2>主の数字") < html.index("<table") < html.index(REF_HEAD) < html.index("<b>読み方")
     assert ".k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))" in html and "@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}" in html
@@ -379,7 +380,7 @@ def test_sh_page_from_an_unmeasured_json_shows_neither():
     base, sh = j["buckets"]["base"]["w"]["20"], j["buckets"]["A"]["w"]["20"]
     assert ('<div class="k k3 big">' + _tile(f'{base["reach20_pct"]}%', "ベース(全日) 20日 +20%到達率")
             + _tile(f'{sh["reach20_pct"]}%', "S高 20日 +20%到達率") + _tile(f'{sh["expectancy_pct"]:+.2f}%', "S高 20日 期待値") + "</div></div>") in html
-    assert "ベース(全日) 20日 期待値" not in html and "参考" not in html and html.count("<table") == 1
+    assert "ベース(全日) 20日 期待値" not in html and REF_HEAD not in html and REF_WHY not in html and html.count("<table") == 1
 
 
 def test_missing_values_are_dashes_not_zero():
