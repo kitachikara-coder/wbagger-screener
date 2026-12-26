@@ -10,6 +10,7 @@ backtest_flat.py : 「S高 → 急騰 → 急落 → 平行線 → 再S高」パ
             銘柄一覧（/equities/master?date=）は月初の営業日ごと＋2022-04-04（市場再編の日）。
             キャッシュは data/flat_cache/（.gitignore）。取得済みの日は飛ばす＝途中で止まっても続きから
   （引数なし） キャッシュから集計 → docs/data/backtest_flat.json・docs/backtest_flat.html
+  --render-only docs/data/backtest_flat.json から HTML だけを作り直す（集計しない・API もキャッシュも使わない）
 
 週次・日次では回さない（.github/workflows には足さない）。screener.py は import しない。
 株価の生データはコミットしない（公開リポジトリ）。コミットするのは集計した数字と報告だけ。
@@ -30,6 +31,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import requests
 
+import backtest_page          # HTML の枠と CSS だけ（検証の3ページに共通の描画・計算には使わない）
 import flat_pattern as fp
 
 API_BASE = "https://api.jquants.com/v2"
@@ -1240,25 +1242,6 @@ def _conclusion_html(c: Dict[str, Any]) -> str:
             f'<div class="k k3">{tl}</div><p class="sub" style="margin:10px 0 0">{_esc(c["note"])}</p></div>')
 
 
-_CSS = """
-body{margin:0;background:#eef0fb;color:#1f2340;font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
-main{max-width:1080px;margin:0 auto;padding:18px 14px 60px}
-.card{background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(68,72,140,.08);padding:16px 18px;margin-bottom:14px}
-h1{font-size:19px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}h3{font-size:13.5px;margin:12px 0 6px}
-.sub{color:#7b7f9e;font-size:12px}
-table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #eef0f7;text-align:right;white-space:nowrap}
-th{color:#5c6080;font-weight:600;background:#fafbff}td.l,th.l{text-align:left;white-space:normal}
-.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k div{background:#fafbff;border-radius:12px;padding:10px 12px}
-.k b{display:block;font-size:20px}.k span{font-size:11.5px;color:#5c6080}
-.scroll{overflow-x:auto}.hl{background:#fbf1dd}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
-ul{margin:4px 0 0 18px;padding:0}
-.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}.k3 b{font-size:17px}
-.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #eef0f7}.cl li:last-child{border-bottom:0}
-.cl .cn{font-weight:700;font-size:15px;line-height:1.5}.cl b{font-size:14.5px}.cl p{margin:2px 0 0}
-@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}}
-"""
-
-
 def _table(head: List[str], rows: List[List[str]], hl: Optional[int] = None) -> str:
     h = "".join(f'<th class="l">{_esc(x)}</th>' if i == 0 else f"<th>{_esc(x)}</th>" for i, x in enumerate(head))
     body = ""
@@ -1437,10 +1420,7 @@ def write_html(out: Dict[str, Any], path: str):
 <li>日足だけの判定（ザラ場の順序は分からない・同じ日は損切りとして数える）・スリッページは見ていない・材料（決算・提携など）は分けていない</li>
 <li>時価総額の層は当時の MktCap（DEFS.md の概算は今の時価総額が要るので、上場廃止の銘柄では作れない）</li>
 </ul><p class="sub">{_esc(meta['note'])}</p></div>""")
-    doc = ("<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-           "<title>S高後の平行線パターンの長期検証</title><style>" + _CSS + "</style></head><body><main>" + "\n".join(P) + "</main></body></html>\n")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(doc)
+    backtest_page.write(path, "S高後の平行線パターンの長期検証", "./backtest_flat.html", P)
 
 
 def _jsonable(x):
@@ -1532,6 +1512,10 @@ def main(argv: List[str]) -> int:
             out_json = argv[i + 1]
         elif a == "--out-html":
             out_html = argv[i + 1]
+    if "--render-only" in argv:
+        write_html(backtest_page.load(out_json), out_html)
+        print(f"[ok] 作り直し: {out_html}（{out_json} から・API 0）")
+        return 0
     analyze_all(pop_csv, out_json, out_html)
     return 0
 

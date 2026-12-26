@@ -14,6 +14,7 @@ backtest.py : S高シグナル × フィルタ別 「+20%到達」的中率バ�
 対象: 東証グロース / 期間: 直近約2年（Light）
 前向き評価(日足終値近似): +20%到達→+0.20 / 先に-8%→-0.08 / 期間末手仕舞い→実リターン
 出力: docs/backtest.html, docs/data/backtest.json
+HTML だけの作り直し（docs/data/backtest.json から・API を呼ばない）: python3 backtest.py --render-only
 
 限界: 上場廃止除外の生存バイアス／日足近似でザラ場順序無視／スリッページ等未考慮。
 投資助言ではない。最終判断は自己責任。
@@ -27,6 +28,8 @@ import datetime as dt
 from typing import Any, Dict, List, Optional
 
 import requests
+
+import backtest_page          # HTML の書き出しだけ（検証の3ページに共通の描画・計算には使わない）
 
 API_BASE = "https://api.jquants.com/v2"
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -258,50 +261,49 @@ def main() -> int:
     with open("docs/data/backtest.json", "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
 
-    # HTML
-    head = "".join(f"<th>{w}日<br>到達/期待値</th>" for w in FWD_WINDOWS)
-    body = []
-    for b in BUCKETS:
-        cells = []
-        for w in FWD_WINDOWS:
-            d = result["buckets"][b]["w"][w]
-            rp = "—" if d["reach20_pct"] is None else f"{d['reach20_pct']}%"
-            ep = "—" if d["expectancy_pct"] is None else f"{d['expectancy_pct']}%"
-            cells.append(f'<td class="num">{rp}<br><span class="sub">{ep} / n={d["n"]:,}</span></td>')
-        cls = "hl" if b == "A_full" else ("base" if b == "base" else "")
-        body.append(f'<tr class="{cls}"><td>{result["buckets"][b]["label"]}</td>{"".join(cells)}</tr>')
-
-    html = f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>S高×フィルタ別 +20%到達 バックテスト</title>
-<style>
-body{{font-family:system-ui,'Hiragino Sans',sans-serif;margin:16px;background:#0d1117;color:#e6edf3}}
-h1{{font-size:18px}} .meta{{color:#8b949e;font-size:13px;margin-bottom:12px}}
-table{{border-collapse:collapse;width:100%;font-size:13px;max-width:720px}}
-th,td{{border:1px solid #30363d;padding:7px 9px;text-align:left}}
-th{{background:#161b22}} td.num{{text-align:right}}
-tr.hl{{background:#13301f}} tr.base{{color:#8b949e}}
-.sub{{color:#8b949e;font-size:11px}} .note{{color:#8b949e;font-size:12px;margin-top:14px;line-height:1.7}}
-a{{color:#58a6ff}}
-</style></head><body>
-<h1>S高シグナル × フィルタ別　+20%到達 的中率</h1>
-<div class="meta">期間: {result['period']} ／ 東証グロース {result['codes']}銘柄 ／ 生成: {dt.datetime.now(JST).strftime('%Y-%m-%d %H:%M')} JST<br>
-目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]</div>
-<table><thead><tr><th>条件</th>{head}</tr></thead><tbody>
-{''.join(body)}
-</tbody></table>
-<div class="note">
-<b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。<br>
-フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。<br>
-<b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。<br>
-本結果は機械的検証であり投資助言ではない。最終判断は自己責任。 ｜ <a href="./">スクリーニングへ戻る</a>
-</div></body></html>"""
-    with open("docs/backtest.html", "w", encoding="utf-8") as f:
-        f.write(html)
+    render_page()          # HTML は、いま書いた JSON から作る（--render-only と同じ関数）
     print("[ok] 出力: docs/backtest.html, docs/data/backtest.json")
     print(json.dumps({b: result["buckets"][b]["w"] for b in BUCKETS}, ensure_ascii=False, indent=2))
     return 0
 
 
+def render_page(src: str = "docs/data/backtest.json", dst: str = "docs/backtest.html") -> None:
+    """検証の結果（src の JSON）から HTML を作る。計算はしない・API は呼ばない。"""
+    result = backtest_page.load(src)
+    buckets = result["buckets"]
+    wins = list(buckets["base"]["w"])            # JSON のキーは文字列（"5"・"10"・"20"）
+
+    pct = backtest_page.pct
+
+    def cell(d):
+        return f'{pct(d["reach20_pct"])}<br><span class="sub">{pct(d["expectancy_pct"])} / n={d["n"]:,}</span>'
+
+    base, sh = buckets["base"]["w"]["20"], buckets["A"]["w"]["20"]
+    cards = [
+        backtest_page.head_card(
+            "S高シグナル × フィルタ別　+20%到達 的中率", result["generated_at"],
+            f"期間: {result['period']} ／ 東証グロース {result['codes']}銘柄 ／ 生成: {backtest_page.made_at(result['generated_at'])} JST<br>\n"
+            "目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]",
+            extra="東証グロースだけ（スタンダードは入っていない）"),
+        # 判定の文は元のページに無いので足さない（数字だけ）
+        '<div class="card"><h2>主の数字</h2>' + backtest_page.tiles([
+            (pct(base["reach20_pct"]), f'{buckets["base"]["label"]} 20日 +20%到達率'),
+            (pct(sh["reach20_pct"]), f'{buckets["A"]["label"]} 20日 +20%到達率'),
+            (backtest_page.signed_pct(sh["expectancy_pct"]), f'{buckets["A"]["label"]} 20日 期待値')]) + "</div>",
+        '<div class="card">' + backtest_page.table(
+            ["条件"] + [f"{w}日<br>到達/期待値" for w in wins],
+            [[b["label"]] + [cell(b["w"][w]) for w in wins] for b in buckets.values()]) + "</div>",
+        """<div class="card nt"><p><b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。<br>
+フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。</p>
+<p><b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。</p>
+<p>本結果は機械的検証であり投資助言ではない。最終判断は自己責任。</p></div>""",
+    ]
+    backtest_page.write(dst, "S高×フィルタ別 +20%到達 バックテスト", "./backtest.html", cards)
+
+
 if __name__ == "__main__":
+    if "--render-only" in sys.argv[1:]:          # JSON から HTML だけを作り直す（API を呼ばない）
+        render_page()
+        print("[ok] 作り直し: docs/backtest.html（docs/data/backtest.json から・API 0）")
+        sys.exit(0)
     sys.exit(main())

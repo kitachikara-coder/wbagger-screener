@@ -16,6 +16,7 @@ backtest_dip.py : 「ストップ高後の押し目」シグナルの先着ブ�
 限界: 上場廃止除外の生存者バイアス／日足近似（ザラ場の到達順序は無視・両触れはSL優先で保守）／
       スリッページ未考慮／連続シグナル日は相関サンプル（first-only も併記）
 出力: docs/backtest_dip.html, docs/data/backtest_dip.json
+HTML だけの作り直し（docs/data/backtest_dip.json から・API を呼ばない）: python3 backtest_dip.py --render-only
 投資助言ではない。最終判断は自己責任。
 """
 
@@ -27,6 +28,8 @@ import datetime as dt
 from typing import Any, Dict, List, Optional
 
 import requests
+
+import backtest_page          # HTML の書き出しだけ（検証の3ページに共通の描画・計算には使わない）
 
 API_BASE = "https://api.jquants.com/v2"
 JST = dt.timezone(dt.timedelta(hours=9))
@@ -247,20 +250,26 @@ def main() -> int:
     with open("docs/data/backtest_dip.json", "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
 
-    # --- HTML ---
+    render_page()          # HTML は、いま書いた JSON から作る（--render-only と同じ関数）
+    print("[ok] 出力: docs/backtest_dip.html, docs/data/backtest_dip.json")
+    print(json.dumps({"buckets": result["buckets"], "grid": result["grid"]}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def render_page(src: str = "docs/data/backtest_dip.json", dst: str = "docs/backtest_dip.html") -> None:
+    """検証の結果（src の JSON）から HTML を作る。計算はしない・API は呼ばない。"""
+    result = backtest_page.load(src)
     labels = {"bench_all": "① 無選別（全銘柄全日）", "post_sh_all": "② S高後1〜20日の全日（条件なし）",
               "signal_all": "★ 主条件（DD-20〜-10・枯れ≤30%）全日", "signal_first": "★ 主条件・エピソード初回のみ"}
 
-    def row(name, d, hl=False):
-        c = lambda v, s="": "—" if v is None else f"{v}{s}"
-        return (f'<tr class="{"hl" if hl else ""}"><td>{name}</td>'
-                f'<td class="num">{c(d["tp_rate"], "%")}</td><td class="num">{c(d["avg_pnl"], "%")}</td>'
-                f'<td class="num">{c(d["win_rate"], "%")}</td><td class="num">{c(d["sl_rate"], "%")}</td>'
-                f'<td class="num">{d["n"]:,}</td></tr>')
+    pct = backtest_page.pct
 
-    main_rows = "".join(row(labels[k], result["buckets"][k], hl=k.startswith("signal"))
-                        for k in ["bench_all", "post_sh_all", "signal_all", "signal_first"])
-    grid_rows = "".join(row(l, result["grid"][l], hl=(i == 0)) for i, l in enumerate(result["grid"]))
+    def row(name, d):
+        return [name, pct(d["tp_rate"]), pct(d["avg_pnl"]), pct(d["win_rate"]), pct(d["sl_rate"]), f'{d["n"]:,}']
+
+    head = ["条件", "+5%到達率", "平均損益", "勝率", "-7%到達率", "n"]
+    main_rows = [row(labels[k], result["buckets"][k]) for k in labels]
+    grid_rows = [row(label, d) for label, d in result["grid"].items()]
     b, s_ = result["buckets"]["bench_all"], result["buckets"]["signal_all"]
     verdict = "—"
     if b["n"] and s_["n"]:
@@ -269,40 +278,28 @@ def main() -> int:
         verdict = ("<b>合格</b>：+5%到達率・平均損益とも無選別を上回る → 層Aの抽出条件として採用可"
                    if (ok_tp and ok_pnl) else
                    "<b>不合格</b>：いずれかが無選別以下 → 層Aの抽出条件を見直してから実装（感度表を参照）")
-    html = f"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>S高後の押し目 ブラケット検証</title>
-<style>
-body{{font-family:system-ui,'Hiragino Sans',sans-serif;margin:16px;background:#0d1117;color:#e6edf3}}
-h1{{font-size:18px}} h2{{font-size:15px;margin-top:22px}} .meta{{color:#8b949e;font-size:13px;margin-bottom:12px}}
-table{{border-collapse:collapse;width:100%;font-size:13px;max-width:860px}}
-th,td{{border:1px solid #30363d;padding:7px 9px;text-align:left}}
-th{{background:#161b22}} td.num{{text-align:right}} tr.hl{{background:#13301f}}
-.verdict{{margin:14px 0;padding:10px 12px;border:1px solid #30363d;border-radius:8px;background:#161b22}}
-.note{{color:#8b949e;font-size:12px;margin-top:14px;line-height:1.7}} a{{color:#58a6ff}}
-</style></head><body>
-<h1>ストップ高後の押し目 — 先着ブラケット検証（+5%／-7%・5営業日）</h1>
-<div class="meta">期間: {result['period']} ／ 東証グロース＋スタンダード {result['fetched']}銘柄 ／ 生成: {dt.datetime.now(JST).strftime('%Y-%m-%d %H:%M')} JST<br>
-シグナル: 直近20営業日内にS高 → 最高値から下落率 -20〜-10% かつ 出来高枯れ比 ≤30% ／ 翌営業日始値エントリー ／ 往復コスト0.25%</div>
-<div class="verdict">判定：{verdict}</div>
-<h2>主結果</h2>
-<table><thead><tr><th>条件</th><th>+5%到達率</th><th>平均損益</th><th>勝率</th><th>-7%到達率</th><th>n</th></tr></thead>
-<tbody>{main_rows}</tbody></table>
-<h2>感度（主条件を±1段）</h2>
-<table><thead><tr><th>条件</th><th>+5%到達率</th><th>平均損益</th><th>勝率</th><th>-7%到達率</th><th>n</th></tr></thead>
-<tbody>{grid_rows}</tbody></table>
-<div class="note">
-<b>読み方</b>：★がベンチ①（無選別）と②（S高後の全日）を<b>両方</b>上回って初めて、押し目条件（下落率・枯れ比）に選別力があると言える。②だけ上回るなら「S高後であること」自体の効果。<br>
-感度表で主条件だけ良く前後のセルが悪ければ偶然の疑い（ナイフエッジ）。中庸の値を採る。<br>
-<b>限界</b>：上場廃止除外（生存者バイアス・楽観方向）／日足近似で両触れは損切り優先（保守）／スリッページ未考慮／連続シグナル日は相関（初回のみ行を併記）。<br>
-本結果は機械的検証であり投資助言ではない。最終判断は自己責任。｜ <a href="./">スクリーニングへ</a> ｜ <a href="./backtest.html">S高×フィルタ検証へ</a>
-</div></body></html>"""
-    with open("docs/backtest_dip.html", "w", encoding="utf-8") as f:
-        f.write(html)
-    print("[ok] 出力: docs/backtest_dip.html, docs/data/backtest_dip.json")
-    print(json.dumps({"buckets": result["buckets"], "grid": result["grid"]}, ensure_ascii=False, indent=2))
-    return 0
+    cards = [
+        backtest_page.head_card(
+            "ストップ高後の押し目 — 先着ブラケット検証（+5%／-7%・5営業日）", result["generated_at"],
+            f"期間: {result['period']} ／ 東証グロース＋スタンダード {result['fetched']}銘柄 ／ 生成: {backtest_page.made_at(result['generated_at'])} JST<br>\n"
+            "シグナル: 直近20営業日内にS高 → 最高値から下落率 -20〜-10% かつ 出来高枯れ比 ≤30% ／ 翌営業日始値エントリー ／ 往復コスト0.25%"),
+        f'<div class="card"><h2>結論</h2><p class="verdict">判定：{verdict}</p>' + backtest_page.tiles([
+            (backtest_page.signed_pct(b["avg_pnl"]), "無選別 平均損益"),
+            (backtest_page.signed_pct(s_["avg_pnl"]), "主条件 平均損益")]) + "</div>",
+        '<div class="card"><h2>主結果</h2>' + backtest_page.table(
+            head, main_rows, mark=[i for i, r in enumerate(main_rows) if r[0].startswith("★")], wide_label=True) + "</div>",
+        '<div class="card"><h2>感度（主条件を±1段）</h2>' + backtest_page.table(head, grid_rows, wide_label=True) + "</div>",
+        """<div class="card nt"><p><b>読み方</b>：★がベンチ①（無選別）と②（S高後の全日）を<b>両方</b>上回って初めて、押し目条件（下落率・枯れ比）に選別力があると言える。②だけ上回るなら「S高後であること」自体の効果。<br>
+感度表で主条件だけ良く前後のセルが悪ければ偶然の疑い（ナイフエッジ）。中庸の値を採る。</p>
+<p><b>限界</b>：上場廃止除外（生存者バイアス・楽観方向）／日足近似で両触れは損切り優先（保守）／スリッページ未考慮／連続シグナル日は相関（初回のみ行を併記）。</p>
+<p>本結果は機械的検証であり投資助言ではない。最終判断は自己責任。</p></div>""",
+    ]
+    backtest_page.write(dst, "S高後の押し目 ブラケット検証", "./backtest_dip.html", cards)
 
 
 if __name__ == "__main__":
+    if "--render-only" in sys.argv[1:]:          # JSON から HTML だけを作り直す（API を呼ばない）
+        render_page()
+        print("[ok] 作り直し: docs/backtest_dip.html（docs/data/backtest_dip.json から・API 0）")
+        sys.exit(0)
     sys.exit(main())
