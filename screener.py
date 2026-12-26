@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 import flat_monitor          # 平行線の表示（カード ⑤ の「今回のS高の前」・監視ページ）。判定は flat_pattern.py だけ
+from site_nav import rail_css, rail_html      # 左レール（公開5ページに共通・定義は site_nav.py の1か所）
 
 try:
     import yaml
@@ -1347,8 +1348,9 @@ def analyze_candidate(jq: JQuants, item: Dict[str, Any], names: Dict[str, str],
 # DATA/ROWS/TARGET などの定数は render() が <script> の先頭に書く（`const DATA = …;\nconst ROWS = …;\nconst TARGET`
 # の並びはテストが区切りに使っているので変えない）。<script> 要素は 定数・チャート・表 の3つだけ。
 # ----------------------------------------------------------------------
-# 2つのページ（index.html・flat.html）で共有する頭と CSS と左レール（2026-12-18 に _PAGE_HEAD から切り出した。
-# index.html の出力は、レールのリンク1本と spark の帯の CSS 1行のほかは切り出す前と同じ）
+# 2つのページ（index.html・flat.html）で共有する頭と CSS（2026-12-18 に _PAGE_HEAD から切り出した。
+# index.html の出力は、レールのリンク1本と spark の帯の CSS 1行のほかは切り出す前と同じ）。
+# 左レールの HTML と CSS は site_nav.py（2026-12-26〜・検証の3ページと共通）
 _HTML_OPEN = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>@@TITLE@@</title>
@@ -1359,10 +1361,6 @@ _STYLE = r""":root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--ink3:
 --shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
-.rail{position:fixed;left:0;top:0;bottom:0;width:64px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;z-index:5}
-.rail a{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:11px;font-weight:700;text-align:center;line-height:1.15;opacity:.75}
-.rail a:hover{background:rgba(255,255,255,.12);opacity:1}
-.rail a.on{background:var(--accent);opacity:1;box-shadow:0 4px 12px rgba(0,0,0,.25)}
 main{margin-left:64px;padding:18px 20px 60px;max-width:1500px}
 .card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:14px}
 .head{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline}
@@ -1499,8 +1497,6 @@ table.m.mg th,table.m.mg td{padding-left:4px;padding-right:4px}
 #declog{font-size:12px;color:var(--ink2)}
 .foot{color:var(--note);font-size:11.5px;line-height:1.8}
 @media(max-width:860px){
- .rail{position:static;width:auto;height:auto;flex-direction:row;padding:8px 10px;justify-content:flex-start}
- .rail a{height:38px;width:auto;padding:0 12px}
  main{margin-left:0;padding:12px 10px 60px}
  .kpis{grid-template-columns:1fr 1fr}
  .c-sp,.c-to,.c-wr{display:none}
@@ -1512,24 +1508,7 @@ table.m.mg th,table.m.mg td{padding-left:4px;padding-right:4px}
  .g2{grid-template-columns:1fr}.fg{grid-template-columns:1fr 1fr}
  .dh{flex-wrap:wrap}.dh .dbt{flex-basis:100%;justify-content:flex-end}
 }
-"""
-# 左レール（公開ページ共通・5本）。識別色は --accent のまま
-RAIL_PAGES = [("./", "S高<br>押し目"), ("./flat.html", "平行線"), ("./backtest_dip.html", "押し目<br>検証"),
-              ("./backtest.html", "S高<br>検証"), ("https://kitachikara-coder.github.io/kabu-charts/", "kabu<br>charts")]
-
-
-def rail_html(active: str) -> str:
-    """左レール。active（"./" か "./flat.html"）のリンクに class="on" と aria-current を付ける。"""
-    out = ['<nav class="rail" aria-label="ページ">']
-    for href, label in RAIL_PAGES:
-        if href == active:
-            out.append(f'  <a class="on" href="{href}" aria-current="page">{label}</a>')
-        else:
-            out.append(f'  <a href="{href}">{label}</a>')
-    out.append("</nav>")
-    return "\n".join(out)
-
-
+""" + rail_css()
 _PAGE_HEAD = _HTML_OPEN.replace("@@TITLE@@", "ストップ高後の押し目 (wbagger-screener)") + _STYLE + r"""</style></head><body>
 @@RAIL@@
 <main>
