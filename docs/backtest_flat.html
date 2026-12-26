@@ -1,20 +1,46 @@
 <!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S高後の平行線パターンの長期検証</title><style>
-body{margin:0;background:#eef0fb;color:#1f2340;font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
+:root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--note:#7b7f9e;--row:#eef0f7;--ctrl:#fafbff;--rail:#2b2f55;
+--accent:#c27a00;--soft:#fbf1dd;--shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
+body{margin:0;padding-left:64px;background:var(--bg);color:var(--ink);font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:18px 14px 60px}
-.card{background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(68,72,140,.08);padding:16px 18px;margin-bottom:14px}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:14px}
 h1{font-size:19px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}h3{font-size:13.5px;margin:12px 0 6px}
-.sub{color:#7b7f9e;font-size:12px}
-table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid #eef0f7;text-align:right;white-space:nowrap}
-th{color:#5c6080;font-weight:600;background:#fafbff}td.l,th.l{text-align:left;white-space:normal}
-.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k div{background:#fafbff;border-radius:12px;padding:10px 12px}
-.k b{display:block;font-size:20px}.k span{font-size:11.5px;color:#5c6080}
-.scroll{overflow-x:auto}.hl{background:#fbf1dd}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
+.sub{color:var(--note);font-size:12px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid var(--row);text-align:right;white-space:nowrap}
+th{color:var(--ink2);font-weight:600;background:var(--ctrl)}td.l,th.l{text-align:left;white-space:normal}
+.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k div{background:var(--ctrl);border-radius:12px;padding:10px 12px}
+.k b{display:block;font-size:20px}.k span{font-size:11.5px;color:var(--ink2)}
+.scroll{overflow-x:auto}.hl{background:var(--soft)}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
 ul{margin:4px 0 0 18px;padding:0}
 .k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}.k3 b{font-size:17px}
-.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #eef0f7}.cl li:last-child{border-bottom:0}
+.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--row)}.cl li:last-child{border-bottom:0}
 .cl .cn{font-weight:700;font-size:15px;line-height:1.5}.cl b{font-size:14.5px}.cl p{margin:2px 0 0}
-@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}}
-</style></head><body><main><div class="card"><h1>S高 → 急騰 → 急落 → 平行線 → 再S高 の長期検証</h1>
+.old{margin:6px 0;font-weight:700}.verdict{margin:0 0 12px;font-size:17px;line-height:1.6}
+.big b{font-size:24px;line-height:1.4}.k2{grid-template-columns:repeat(2,minmax(0,1fr))}.big.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0}
+.nt p{margin:0 0 10px}.nt p:last-child{margin:0}
+.hd h1,.old,.verdict,.big span,.tb td.l{word-break:keep-all;overflow-wrap:break-word}.wl td.l{min-width:150px}
+@media(max-width:860px){body{padding-left:0}}
+@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}.big{gap:8px}.big div{padding:8px 10px}.big b{font-size:20px}
+.tb th,.tb td{padding:6px 5px}.tb td .sub{white-space:normal}.wl th{white-space:normal;word-break:keep-all}}
+.rail{position:fixed;left:0;top:0;bottom:0;width:64px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;z-index:5;overflow:auto;box-sizing:border-box}
+.rail a{flex:0 0 auto;width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:11px;font-weight:700;text-align:center;line-height:1.15;white-space:nowrap;opacity:.75;box-sizing:border-box}
+.rail a:hover{background:rgba(255,255,255,.12);opacity:1}
+.rail a.on{background:var(--accent);opacity:1;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.rail .sep{flex:0 0 auto;width:28px;height:1px;background:rgba(255,255,255,.3)}
+@media(max-width:860px){
+ .rail{position:static;width:auto;height:auto;flex-direction:row;padding:8px 10px;gap:4px;justify-content:flex-start}
+ .rail a{height:38px;width:auto;padding:0 10px}
+ .rail .sep{width:1px;height:24px}
+}
+</style></head><body><nav class="rail" aria-label="ページ">
+  <a href="./">S高<br>押し目</a>
+  <a href="./flat.html">平行線</a>
+  <span class="sep" aria-hidden="true"></span>
+  <a href="./backtest_dip.html">押し目<br>検証</a>
+  <a href="./backtest.html">S高<br>検証</a>
+  <a class="on" href="./backtest_flat.html" aria-current="page">平行線<br>検証</a>
+  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>
+</nav><main><div class="card"><h1>S高 → 急騰 → 急落 → 平行線 → 再S高 の長期検証</h1>
 <p style="margin:6px 0"><b>定義は 2026-12-17 に固定・検証の期間は定義を作るときに見ていない期間</b></p>
 <div class="sub">定義は <code>design/flat_pattern_20261217/DEFS.md</code>（閾値は変えていない）・検証の期間は 2016-12-19〜2025-06-30。
 2025-07-01 以降（定義を作るときに見た期間）は参考として別の列。母集団は当時のグロース＋スタンダード相当の普通株（上場廃止になった銘柄を含む）。

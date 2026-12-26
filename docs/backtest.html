@@ -1,25 +1,60 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>S高×フィルタ別 +20%到達 バックテスト</title>
-<style>
-body{font-family:system-ui,'Hiragino Sans',sans-serif;margin:16px;background:#0d1117;color:#e6edf3}
-h1{font-size:18px} .meta{color:#8b949e;font-size:13px;margin-bottom:12px}
-table{border-collapse:collapse;width:100%;font-size:13px;max-width:720px}
-th,td{border:1px solid #30363d;padding:7px 9px;text-align:left}
-th{background:#161b22} td.num{text-align:right}
-tr.hl{background:#13301f} tr.base{color:#8b949e}
-.sub{color:#8b949e;font-size:11px} .note{color:#8b949e;font-size:12px;margin-top:14px;line-height:1.7}
-a{color:#58a6ff}
-</style></head><body>
-<h1>S高シグナル × フィルタ別　+20%到達 的中率</h1>
-<div class="meta">期間: 2024-05-30〜2026-06-29 ／ 東証グロース 595銘柄 ／ 生成: 2026-06-29 09:29 JST<br>
-目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]</div>
-<table><thead><tr><th>条件</th><th>5日<br>到達/期待値</th><th>10日<br>到達/期待値</th><th>20日<br>到達/期待値</th></tr></thead><tbody>
-<tr class="base"><td>ベース(全日)</td><td class="num">2.7%<br><span class="sub">0.0% / n=161,198</span></td><td class="num">6.0%<br><span class="sub">0.0% / n=158,388</span></td><td class="num">12.0%<br><span class="sub">0.0% / n=152,768</span></td></tr><tr class=""><td>S高</td><td class="num">27.4%<br><span class="sub">2.57% / n=1,251</span></td><td class="num">30.8%<br><span class="sub">2.57% / n=1,226</span></td><td class="num">33.9%<br><span class="sub">2.82% / n=1,184</span></td></tr><tr class=""><td>S高+PO</td><td class="num">30.0%<br><span class="sub">3.63% / n=393</span></td><td class="num">34.4%<br><span class="sub">3.37% / n=393</span></td><td class="num">37.6%<br><span class="sub">3.68% / n=388</span></td></tr><tr class=""><td>S高+タブー除外</td><td class="num">28.9%<br><span class="sub">3.29% / n=662</span></td><td class="num">32.6%<br><span class="sub">3.45% / n=647</span></td><td class="num">36.1%<br><span class="sub">3.83% / n=623</span></td></tr><tr class=""><td>S高+ファンダ</td><td class="num">31.4%<br><span class="sub">4.48% / n=70</span></td><td class="num">34.8%<br><span class="sub">5.06% / n=69</span></td><td class="num">43.5%<br><span class="sub">6.41% / n=69</span></td></tr><tr class="hl"><td>S高+全フィルタ</td><td class="num">37.5%<br><span class="sub">6.0% / n=32</span></td><td class="num">40.6%<br><span class="sub">6.57% / n=32</span></td><td class="num">53.1%<br><span class="sub">8.36% / n=32</span></td></tr>
-</tbody></table>
-<div class="note">
-<b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。<br>
-フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。<br>
-<b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。<br>
-本結果は機械的検証であり投資助言ではない。最終判断は自己責任。 ｜ <a href="./">スクリーニングへ戻る</a>
-</div></body></html>
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S高×フィルタ別 +20%到達 バックテスト</title><style>
+:root{--bg:#eef0fb;--card:#fff;--ink:#1f2340;--ink2:#5c6080;--note:#7b7f9e;--row:#eef0f7;--ctrl:#fafbff;--rail:#2b2f55;
+--accent:#c27a00;--soft:#fbf1dd;--shadow:0 6px 24px rgba(68,72,140,.08);--r:16px}
+body{margin:0;padding-left:64px;background:var(--bg);color:var(--ink);font:13.5px/1.7 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:18px 14px 60px}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:16px 18px;margin-bottom:14px}
+h1{font-size:19px;margin:0 0 4px}h2{font-size:15px;margin:0 0 8px}h3{font-size:13.5px;margin:12px 0 6px}
+.sub{color:var(--note);font-size:12px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:6px 8px;border-bottom:1px solid var(--row);text-align:right;white-space:nowrap}
+th{color:var(--ink2);font-weight:600;background:var(--ctrl)}td.l,th.l{text-align:left;white-space:normal}
+.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.k div{background:var(--ctrl);border-radius:12px;padding:10px 12px}
+.k b{display:block;font-size:20px}.k span{font-size:11.5px;color:var(--ink2)}
+.scroll{overflow-x:auto}.hl{background:var(--soft)}.v{font-weight:700}.jt td{white-space:normal}.jt td.l{width:48%}.rp td.l{min-width:230px}
+ul{margin:4px 0 0 18px;padding:0}
+.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}.k3 b{font-size:17px}
+.cl{list-style:none;margin:0;padding:0}.cl li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--row)}.cl li:last-child{border-bottom:0}
+.cl .cn{font-weight:700;font-size:15px;line-height:1.5}.cl b{font-size:14.5px}.cl p{margin:2px 0 0}
+.old{margin:6px 0;font-weight:700}.verdict{margin:0 0 12px;font-size:17px;line-height:1.6}
+.big b{font-size:24px;line-height:1.4}.k2{grid-template-columns:repeat(2,minmax(0,1fr))}.big.k3{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0}
+.nt p{margin:0 0 10px}.nt p:last-child{margin:0}
+.hd h1,.old,.verdict,.big span,.tb td.l{word-break:keep-all;overflow-wrap:break-word}.wl td.l{min-width:150px}
+@media(max-width:860px){body{padding-left:0}}
+@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}.k3{grid-template-columns:1fr}.big{gap:8px}.big div{padding:8px 10px}.big b{font-size:20px}
+.tb th,.tb td{padding:6px 5px}.tb td .sub{white-space:normal}.wl th{white-space:normal;word-break:keep-all}}
+.rail{position:fixed;left:0;top:0;bottom:0;width:64px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;z-index:5;overflow:auto;box-sizing:border-box}
+.rail a{flex:0 0 auto;width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;text-decoration:none;font-size:11px;font-weight:700;text-align:center;line-height:1.15;white-space:nowrap;opacity:.75;box-sizing:border-box}
+.rail a:hover{background:rgba(255,255,255,.12);opacity:1}
+.rail a.on{background:var(--accent);opacity:1;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.rail .sep{flex:0 0 auto;width:28px;height:1px;background:rgba(255,255,255,.3)}
+@media(max-width:860px){
+ .rail{position:static;width:auto;height:auto;flex-direction:row;padding:8px 10px;gap:4px;justify-content:flex-start}
+ .rail a{height:38px;width:auto;padding:0 10px}
+ .rail .sep{width:1px;height:24px}
+}
+</style></head><body><nav class="rail" aria-label="ページ">
+  <a href="./">S高<br>押し目</a>
+  <a href="./flat.html">平行線</a>
+  <span class="sep" aria-hidden="true"></span>
+  <a href="./backtest_dip.html">押し目<br>検証</a>
+  <a class="on" href="./backtest.html" aria-current="page">S高<br>検証</a>
+  <a href="./backtest_flat.html">平行線<br>検証</a>
+  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>
+</nav><main><div class="card hd"><h1>S高シグナル × フィルタ別　+20%到達 的中率</h1>
+<p class="old">この検証は 2026-06-29 に作ったもので、毎日は更新されない<br>
+東証グロースだけ（スタンダードは入っていない）</p>
+<div class="sub">期間: 2024-05-30〜2026-06-29 ／ 東証グロース 595銘柄 ／ 生成: 2026-06-29 09:29 JST<br>
+目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]</div></div>
+<div class="card"><h2>主の数字</h2><div class="k k3 big"><div><b>12.0%</b><span>ベース(全日) 20日 +20%到達率</span></div><div><b>33.9%</b><span>S高 20日 +20%到達率</span></div><div><b>+2.82%</b><span>S高 20日 期待値</span></div></div></div>
+<div class="card"><div class="scroll tb"><table><thead><tr><th class="l">条件</th><th>5日<br>到達/期待値</th><th>10日<br>到達/期待値</th><th>20日<br>到達/期待値</th></tr></thead><tbody>
+<tr><td class="l">ベース(全日)</td><td>2.7%<br><span class="sub">0.0% / n=161,198</span></td><td>6.0%<br><span class="sub">0.0% / n=158,388</span></td><td>12.0%<br><span class="sub">0.0% / n=152,768</span></td></tr>
+<tr><td class="l">S高</td><td>27.4%<br><span class="sub">2.57% / n=1,251</span></td><td>30.8%<br><span class="sub">2.57% / n=1,226</span></td><td>33.9%<br><span class="sub">2.82% / n=1,184</span></td></tr>
+<tr><td class="l">S高+PO</td><td>30.0%<br><span class="sub">3.63% / n=393</span></td><td>34.4%<br><span class="sub">3.37% / n=393</span></td><td>37.6%<br><span class="sub">3.68% / n=388</span></td></tr>
+<tr><td class="l">S高+タブー除外</td><td>28.9%<br><span class="sub">3.29% / n=662</span></td><td>32.6%<br><span class="sub">3.45% / n=647</span></td><td>36.1%<br><span class="sub">3.83% / n=623</span></td></tr>
+<tr><td class="l">S高+ファンダ</td><td>31.4%<br><span class="sub">4.48% / n=70</span></td><td>34.8%<br><span class="sub">5.06% / n=69</span></td><td>43.5%<br><span class="sub">6.41% / n=69</span></td></tr>
+<tr><td class="l">S高+全フィルタ</td><td>37.5%<br><span class="sub">6.0% / n=32</span></td><td>40.6%<br><span class="sub">6.57% / n=32</span></td><td>53.1%<br><span class="sub">8.36% / n=32</span></td></tr>
+</tbody></table></div></div>
+<div class="card nt"><p><b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。<br>
+フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。</p>
+<p><b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。</p>
+<p>本結果は機械的検証であり投資助言ではない。最終判断は自己責任。</p></div></main></body></html>
