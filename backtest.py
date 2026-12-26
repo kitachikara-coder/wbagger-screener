@@ -221,6 +221,7 @@ def main() -> int:
                     if res:
                         stats["base"][w]["n"] += 1
                         stats["base"][w]["reach"] += 1 if res[0] else 0
+                        stats["base"][w]["exp"] += res[1]
             if ul[i] != "1":
                 continue
             # シグナル日までに開示済みの FY のみ（先読み防止）

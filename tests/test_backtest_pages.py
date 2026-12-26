@@ -7,7 +7,7 @@
   - 検証の3ページは、レール・判定の文・「読み方」「限界」の文が残っていて、外部の読み込みが0
   - 表の数字は docs/data/*.json の値のまま（作り直す前の公開ページとセルの文字列・順番が同じ）
   - `--render-only` は API を呼ばない・JSON を書き換えない・コミットしたページと同じものを作る
-  - 計算の部分（定数・関数・main() の JSON を書くまで）は1文字も変わっていない
+  - 計算の部分（定数・関数・main() の JSON を書くまで）は、本人の指示で足した行のほかは1文字も変わっていない
 
 ネット不要（API は呼ばれたら落ちる形に差し替える）。
 `python3 -m pytest tests/ -q` でも `python3 tests/test_backtest_pages.py` でも実行可。
@@ -455,7 +455,7 @@ def test_the_normal_run_writes_the_same_page_as_render_only():
 
 
 # ----------------------------------------------------------------------
-# 計算の部分は1文字も変えていない（白カード型にする前のソースのハッシュ）
+# 計算の部分は凍結（白カード型にする前のソースのハッシュ。変えてよいのは本人が指示したときだけ）
 # ----------------------------------------------------------------------
 CALC = {
     "backtest.py": {
@@ -464,7 +464,7 @@ CALC = {
         "MARKET_NAME": "b971e66a48b0a3b8", "MAX_CODES": "2748af927ea10314", "BUCKETS": "0d7701a34a38fed2",
         "BUCKET_LABEL": "68e59d5b6923aff9", "JQuants": "194feee5465cd8f9", "fnum": "de7ca6038e737232",
         "sma_at": "d5a6fef736bca685", "growth_codes": "cd809dda4f43da48", "forward_outcome": "3c15900f3e1cdbfd",
-        "fy_summary": "8d172c385fcd4e86", "eval_filters": "7882023899ca37b0", "main": "3abb531f13730ce2"},
+        "fy_summary": "8d172c385fcd4e86", "eval_filters": "7882023899ca37b0", "main": "1a14121a6965f9ed"},
     "backtest_dip.py": {
         "API_BASE": "33acad2dc909b958", "JST": "4c589b2da9214184", "LOOKBACK_DAYS": "9dfe79538a5ca585",
         "MARKETS": "63e010c0a0aca5be", "SH_WINDOW": "88e854b87775ab00", "HOLD": "37b00067c9363408", "TP,SL": "dcd54cffc417423b",
@@ -474,6 +474,13 @@ CALC = {
         "main": "55ec2a1ff9ff323a"},
 }
 JSON_DUMP = "json.dump(result, f, ensure_ascii=False, indent=2)\n"
+
+# 2026-12-26 に本人の指示で backtest.py の main() に足した行（依頼書「S高検証のベース期待値の修正と回し直し」）。
+# この行を抜くと、凍結したときの main() と1文字も違わない＝今の表の数え方は、ほかに何も変えていない
+MAIN_BEFORE = "3abb531f13730ce2"
+ADDED_TO_MAIN = [
+    '                        stats["base"][w]["exp"] += res[1]\n',          # A-1: ベースの損益（足していなかった＝0.0% のまま）
+]
 
 
 def test_calculation_part_of_the_backtests_is_unchanged():
@@ -496,6 +503,15 @@ def test_calculation_part_of_the_backtests_is_unchanged():
             got[key] = hashlib.sha256(seg.encode("utf-8")).hexdigest()[:16]
         assert set(got) - set(want) == {"render_page"} and not set(want) - set(got), name
         assert {k: got[k] for k in want} == want, f"{name}: 計算の部分が変わっている"
+
+
+def test_main_of_backtest_differs_from_the_frozen_one_only_by_the_added_lines():
+    src = _read(os.path.join(ROOT, "backtest.py"))
+    seg = src[src.index("def main() -> int:"):].split(JSON_DUMP)[0]
+    for line in ADDED_TO_MAIN:
+        assert seg.count(line) == 1, line
+        seg = seg.replace(line, "")
+    assert hashlib.sha256(seg.encode("utf-8")).hexdigest()[:16] == MAIN_BEFORE
 
 
 def _run_all():
