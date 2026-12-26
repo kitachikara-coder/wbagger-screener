@@ -6,6 +6,7 @@
   - 左レールは site_nav.py の1か所だけで定義し、6本・区切り1本・開いているページだけ強調
   - 検証の3ページは、レール・判定の文・「読み方」「限界」の文が残っていて、外部の読み込みが0
   - 表の数字は docs/data/*.json の値のまま（作り直す前の公開ページとセルの文字列・順番が同じ）
+  - S高検証: ベースの期待値と、参考の表「翌営業日の始値で買った場合」が出る（測っていない JSON では出さない）
   - `--render-only` は API を呼ばない・JSON を書き換えない・コミットしたページと同じものを作る
   - 計算の部分（定数・関数・main() の JSON を書くまで）は、本人の指示で足した行のほかは1文字も変わっていない
 
@@ -312,16 +313,42 @@ SH_NOTES = [
 ]
 
 
+REF_HEAD = "<h2>参考: 翌営業日の始値で買った場合</h2>"
+REF_WHY = "S高に張り付いた日は終値で買えないことが多いので、買える値段で数え直したもの"
+
+
+def _sh_json(measured=True):
+    """S高検証の JSON。measured＝ベースの期待値と参考の表がある形（2026-12-26 の直しの後に作ったもの）。
+    コミットした JSON がどちらの形でも、両方の形を確かめられるようにする。"""
+    j = bp.load(_json("backtest"))
+    if not measured:
+        j.pop("buckets_open", None)
+    elif "buckets_open" not in j:
+        for k, w in enumerate(("5", "10", "20")):
+            j["buckets"]["base"]["w"][w]["expectancy_pct"] = [-0.12, 0.34, -0.56][k]
+        j["buckets_open"] = json.loads(json.dumps(j["buckets"]))
+        for i, b in enumerate(j["buckets_open"].values()):                      # 今の表と違う値にする（取り違えを見つける）
+            for k, d in enumerate(b["w"].values()):
+                d.update(n=d["n"] - i - 1, reach20_pct=round(d["reach20_pct"] - 1.1 - k, 1), expectancy_pct=round(d["expectancy_pct"] - 2.22 - i, 2))
+    return j
+
+
+def _tile(v, label):
+    return f"<div><b>{v}</b><span>{label}</span></div>"
+
+
 def test_sh_page_shows_main_numbers_without_a_verdict():
-    j, html = bp.load(_json("backtest")), _render("backtest")
+    j = _sh_json()
+    html = _render("backtest", j)
     base, sh = j["buckets"]["base"]["w"]["20"], j["buckets"]["A"]["w"]["20"]
-    assert ('<div class="card"><h2>主の数字</h2><div class="k k3 big">'
-            f'<div><b>{base["reach20_pct"]}%</b><span>ベース(全日) 20日 +20%到達率</span></div>'
-            f'<div><b>{sh["reach20_pct"]}%</b><span>S高 20日 +20%到達率</span></div>'
-            f'<div><b>{sh["expectancy_pct"]:+.2f}%</b><span>S高 20日 期待値</span></div></div></div>') in html
-    for w in ("判定：", "合格", "結論", "採用", 'class="hl"'):
-        assert w not in html, f"元のページに無い判定を足さない: {w}"
-    assert html.index("<h1>") < html.index("<h2>主の数字") < html.index("<table") < html.index("<b>読み方")
+    assert ('<div class="card"><h2>主の数字</h2><div class="k k4 big">'
+            + _tile(f'{base["reach20_pct"]}%', "ベース(全日) 20日 +20%到達率") + _tile(f'{sh["reach20_pct"]}%', "S高 20日 +20%到達率")
+            + _tile(f'{base["expectancy_pct"]:+.2f}%', "ベース(全日) 20日 期待値") + _tile(f'{sh["expectancy_pct"]:+.2f}%', "S高 20日 期待値")
+            + "</div></div>") in html
+    for w in ("判定：", "合格", "結論", "採用", 'class="hl"', "有利", "買い", "おすすめ"):
+        assert w not in html, f"元のページに無い判定・勧める言葉を足さない: {w}"
+    assert html.index("<h1>") < html.index("<h2>主の数字") < html.index("<table") < html.index(REF_HEAD) < html.index("<b>読み方")
+    assert ".k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))" in html and "@media(max-width:760px){.k{grid-template-columns:repeat(2,1fr)}" in html
     for line in SH_NOTES:
         assert line in html, line
     made = j["generated_at"]
@@ -331,21 +358,40 @@ def test_sh_page_shows_main_numbers_without_a_verdict():
             "目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]") in html
 
 
-def test_sh_table_comes_from_the_json():
-    j = bp.load(_json("backtest"))
-    (t,), (cls,) = _tables(_render("backtest"))
-    assert t[0] == ["条件"] + [f"{w}日\n到達/期待値" for w in (5, 10, 20)]
-    assert t[1:] == [[b["label"]] + [f'{b["w"][w]["reach20_pct"]}%\n{b["w"][w]["expectancy_pct"]}% / n={b["w"][w]["n"]:,}' for w in ("5", "10", "20")]
-                     for b in (j["buckets"][k] for k in ("base", "A", "A_po", "A_notaboo", "A_fund", "A_full"))]
-    assert set(cls) == {""}
+def test_sh_tables_come_from_the_json_and_the_reference_table_is_separate():
+    """今の表（buckets）が先、参考の表（buckets_open）がその下。どちらも同じ形の6行で、値は JSON のまま。"""
+    j = _sh_json()
+    html = _render("backtest", j)
+    tables, cls = _tables(html)
+    want = [[["条件"] + [f"{w}日\n到達/期待値" for w in (5, 10, 20)]]
+            + [[b["label"]] + [f'{b["w"][w]["reach20_pct"]}%\n{b["w"][w]["expectancy_pct"]}% / n={b["w"][w]["n"]:,}' for w in ("5", "10", "20")]
+               for b in (j[key][k] for k in ("base", "A", "A_po", "A_notaboo", "A_fund", "A_full"))] for key in ("buckets", "buckets_open")]
+    assert tables == want and want[0] != want[1]
+    assert {c for x in cls for c in x} == {""}
+    assert html.count(REF_HEAD) == html.count(REF_WHY) == 1
+    assert html.index("</table>") < html.index(REF_HEAD) < html.index(REF_WHY) < html.rindex("<table>"), "見出し → 説明の1行 → 参考の表"
+
+
+def test_sh_page_from_an_unmeasured_json_shows_neither():
+    """直す前に作った JSON のベースの期待値 0.0 は測った値ではない。タイルに出さず、参考の表も出さない（表は前のまま）。"""
+    j = _sh_json(measured=False)
+    html = _render("backtest", j)
+    base, sh = j["buckets"]["base"]["w"]["20"], j["buckets"]["A"]["w"]["20"]
+    assert ('<div class="k k3 big">' + _tile(f'{base["reach20_pct"]}%', "ベース(全日) 20日 +20%到達率")
+            + _tile(f'{sh["reach20_pct"]}%', "S高 20日 +20%到達率") + _tile(f'{sh["expectancy_pct"]:+.2f}%', "S高 20日 期待値") + "</div></div>") in html
+    assert "ベース(全日) 20日 期待値" not in html and "参考" not in html and html.count("<table") == 1
 
 
 def test_missing_values_are_dashes_not_zero():
-    j = bp.load(_json("backtest"))
-    j["buckets"]["A"]["w"]["20"] = {"n": 0, "reach20_pct": None, "expectancy_pct": None}
+    j = _sh_json()
+    none = {"n": 0, "reach20_pct": None, "expectancy_pct": None}
+    j["buckets"]["A"]["w"]["20"], j["buckets"]["base"]["w"]["20"], j["buckets_open"]["A_full"]["w"]["10"] = none, none, none
     html = _render("backtest", j)
-    assert _tables(html)[0][0][2][3] == "—\n— / n=0"
-    assert "<b>—</b><span>S高 20日 +20%到達率</span>" in html and "<b>—</b><span>S高 20日 期待値</span>" in html
+    (now, ref), _ = _tables(html)
+    assert now[2][3] == now[1][3] == ref[6][2] == "—\n— / n=0"
+    for name in ("S高", "ベース(全日)"):
+        assert f"<b>—</b><span>{name} 20日 +20%到達率</span>" in html and f"<b>—</b><span>{name} 20日 期待値</span>" in html
+    assert "None" not in html
     d = bp.load(_json("backtest_dip"))
     d["buckets"]["signal_all"] = {"n": 0, "tp_rate": None, "sl_rate": None, "avg_pnl": None, "win_rate": None}
     html = _render("backtest_dip", d)
@@ -451,6 +497,7 @@ def test_the_normal_run_writes_the_same_page_as_render_only():
             j = bp.load(os.path.join(d, "docs", "data", name + ".json"))
             html = _read(os.path.join(d, "docs", name + ".html"))
         assert (j["buckets"]["A"]["w"]["20"]["n"] if name == "backtest" else j["buckets"]["signal_all"]["n"]) > 0, "作り物のデータでシグナルが出ていない"
+        assert name != "backtest" or (html.count("<table") == 2 and REF_HEAD in html and "ベース(全日) 20日 期待値" in html), "回し直すと参考の表とベースの期待値が出る"
         assert html == _render(name, j) and _nav(html) == site_nav.rail_html(f"./{name}.html")
 
 
