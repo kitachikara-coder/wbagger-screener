@@ -255,8 +255,9 @@ def test_rail_links_and_accent():
     i = html.index('<nav class="rail" aria-label="ページ">')
     nav = html[i:html.index("</nav>", i)]
     hrefs = re.findall(r'href="([^"]+)"', nav)
-    # 2026-12-18 に「平行線」（監視ページ）を2本目に足して5本（依頼書「平行線の表示と監視ページ」）
-    assert hrefs == ["./", "./flat.html", "./backtest_dip.html", "./backtest.html",
+    # 2026-12-18 に「平行線」（監視ページ）を2本目に、2026-12-26 に「平行線 検証」を足して6本
+    # （依頼書「平行線の表示と監視ページ」「検証ページの左レールと白カード型」）
+    assert hrefs == ["./", "./flat.html", "./backtest_dip.html", "./backtest.html", "./backtest_flat.html",
                      "https://kitachikara-coder.github.io/kabu-charts/"]
     assert '<a class="on" href="./" aria-current="page">S高<br>押し目</a>' in nav
     assert "--accent:#c27a00;--soft:#fbf1dd;" in html, "識別色"

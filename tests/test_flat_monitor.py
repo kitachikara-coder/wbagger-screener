@@ -473,8 +473,9 @@ def test_flat_page_mandatory_text_on_top_not_collapsed():
         i = html.index(line)
         assert i > lead and i < html.index('<div class="kpis"'), line
     assert "<details" not in html[:html.index('<div class="kpis"')], "必須の文は折りたたまない"
-    assert '<a href="./backtest_flat.html">' in html
-    assert html.index('<a href="./backtest_flat.html">') > html.index("投資助言ではない。")
+    body = html[html.index("</nav>"):]          # 左レールにも同じリンクがある（2026-12-26〜）ので、レールの後ろだけを見る
+    assert body.count('<a href="./backtest_flat.html">') == 1
+    assert body.index('<a href="./backtest_flat.html">') > body.index("投資助言ではない。")
     for w in ("買い", "狙い目", "そろそろ", "◎", "○", "△"):
         assert w not in re.sub(r"<script>.*?</script>", "", html, flags=re.S), w
 
@@ -503,7 +504,7 @@ def test_flat_page_table_has_8_columns_and_card_shows_unjudged():
     assert '"unjudged": {"sh": 0, "up": 0}' in html
 
 
-def test_flat_page_no_external_loads_and_rail_of_5():
+def test_flat_page_no_external_loads_and_rail_of_6():
     html, _, _ = _render_flat()
     assert not re.search(r"<script[^>]+src=", html)
     assert not re.search(r"<link[^>]+href=", html)
@@ -511,8 +512,9 @@ def test_flat_page_no_external_loads_and_rail_of_5():
     assert urls == {"https://kitachikara-coder.github.io/kabu-charts/"}, urls
     i = html.index('<nav class="rail" aria-label="ページ">')
     nav = html[i:html.index("</nav>", i)]
+    # 2026-12-26 に「平行線 検証」を足して6本（依頼書「検証ページの左レールと白カード型」）
     assert re.findall(r'href="([^"]+)"', nav) == ["./", "./flat.html", "./backtest_dip.html", "./backtest.html",
-                                                   "https://kitachikara-coder.github.io/kabu-charts/"]
+                                                   "./backtest_flat.html", "https://kitachikara-coder.github.io/kabu-charts/"]
     assert '<a class="on" href="./flat.html" aria-current="page">平行線</a>' in nav
     assert html.count("<script>") == 3
 
@@ -666,8 +668,10 @@ def test_index_rail_is_shared_and_only_link_added():
     assert nav == ('<nav class="rail" aria-label="ページ">\n'
                    '  <a class="on" href="./" aria-current="page">S高<br>押し目</a>\n'
                    '  <a href="./flat.html">平行線</a>\n'
+                   '  <span class="sep" aria-hidden="true"></span>\n'
                    '  <a href="./backtest_dip.html">押し目<br>検証</a>\n'
                    '  <a href="./backtest.html">S高<br>検証</a>\n'
+                   '  <a href="./backtest_flat.html">平行線<br>検証</a>\n'
                    '  <a href="https://kitachikara-coder.github.io/kabu-charts/">kabu<br>charts</a>\n'
                    '</nav>')
 
