@@ -464,7 +464,9 @@ CALC = {
         "MARKET_NAME": "b971e66a48b0a3b8", "MAX_CODES": "2748af927ea10314", "BUCKETS": "0d7701a34a38fed2",
         "BUCKET_LABEL": "68e59d5b6923aff9", "JQuants": "194feee5465cd8f9", "fnum": "de7ca6038e737232",
         "sma_at": "d5a6fef736bca685", "growth_codes": "cd809dda4f43da48", "forward_outcome": "3c15900f3e1cdbfd",
-        "fy_summary": "8d172c385fcd4e86", "eval_filters": "7882023899ca37b0", "main": "1a14121a6965f9ed"},
+        "fy_summary": "8d172c385fcd4e86", "eval_filters": "7882023899ca37b0", "main": "39d097bd284aa161",
+        # 参考の表（翌営業日の始値で買った場合）。数え方は結果を見る前に固定した（2026-12-26）
+        "forward_outcome_open": "ac62c9f9081d5e3a", "add_open": "fb7ad2ed3fd775b2"},
     "backtest_dip.py": {
         "API_BASE": "33acad2dc909b958", "JST": "4c589b2da9214184", "LOOKBACK_DAYS": "9dfe79538a5ca585",
         "MARKETS": "63e010c0a0aca5be", "SH_WINDOW": "88e854b87775ab00", "HOLD": "37b00067c9363408", "TP,SL": "dcd54cffc417423b",
@@ -480,6 +482,14 @@ JSON_DUMP = "json.dump(result, f, ensure_ascii=False, indent=2)\n"
 MAIN_BEFORE = "3abb531f13730ce2"
 ADDED_TO_MAIN = [
     '                        stats["base"][w]["exp"] += res[1]\n',          # A-1: ベースの損益（足していなかった＝0.0% のまま）
+    # A-3: 参考の表（今の表の集計には触らない）
+    '    stats_open = {b: {w: {"n": 0, "reach": 0, "exp": 0.0} for w in FWD_WINDOWS} for b in BUCKETS}   # 参考の表\n',
+    '        adjo = [fnum(r.get("AdjO")) for r in rows]          # 参考の表だけで使う\n',
+    '            add_open(stats_open, ["base"], adjo, adjc, i)\n',
+    '            add_open(stats_open, [b for b, ok in fired.items() if ok], adjo, adjc, i)\n',
+    '    result["buckets_open"] = {b: {"label": BUCKET_LABEL[b],\n'
+    '                                  "w": {w: {"n": stats_open[b][w]["n"], "reach20_pct": rate(stats_open[b][w]),\n'
+    '                                            "expectancy_pct": expv(stats_open[b][w])} for w in FWD_WINDOWS}} for b in BUCKETS}\n',
 ]
 
 

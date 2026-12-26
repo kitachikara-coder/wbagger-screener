@@ -13,6 +13,7 @@ backtest.py : S高シグナル × フィルタ別 「+20%到達」的中率バ�
     Full   : PO かつ NoTaboo かつ Fund
 対象: 東証グロース / 期間: 直近約2年（Light）
 前向き評価(日足終値近似): +20%到達→+0.20 / 先に-8%→-0.08 / 期間末手仕舞い→実リターン
+参考の表（2026-12-26〜・buckets_open）: 同じ評価を、シグナル日の終値ではなく翌営業日の始値で買った形で数える。
 出力: docs/backtest.html, docs/data/backtest.json
 HTML だけの作り直し（docs/data/backtest.json から・API を呼ばない）: python3 backtest.py --render-only
 
@@ -140,6 +141,26 @@ def forward_outcome(adjc: List[float], i: int, k: int):
     return reach20, outcome
 
 
+def forward_outcome_open(adjo: List[float], adjc: List[float], i: int, k: int):
+    """参考の表の数え方: シグナル日 i の翌営業日（i+1）の始値で買う。判定は forward_outcome() をそのまま使う
+    ＝買った日を1日目として k 営業日（i+1〜i+k・今の表と同じ日）の終値で、+20%／-8% のどちらが先か。
+    翌営業日の始値が無い日・k 営業日先が無い日は数えない（None）。コストは今の表と同じく引かない。"""
+    if i + k >= len(adjc) or adjo[i + 1] is None:
+        return None
+    return forward_outcome([adjo[i + 1]] + adjc[i + 1:i + k + 1], 0, k)
+
+
+def add_open(stats_open, names: List[str], adjo: List[float], adjc: List[float], i: int) -> None:
+    """参考の表に、シグナル日 i の分を足す（names は i が当てはまる行）。"""
+    for w in FWD_WINDOWS:
+        res = forward_outcome_open(adjo, adjc, i, w)
+        if res:
+            for b in names:
+                stats_open[b][w]["n"] += 1
+                stats_open[b][w]["reach"] += 1 if res[0] else 0
+                stats_open[b][w]["exp"] += res[1]
+
+
 def fy_summary(stmts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     fy = [s for s in stmts if str(s.get("CurPerType", "")).upper() == "FY"]
     fy.sort(key=lambda s: s.get("DiscDate", ""))
@@ -187,6 +208,7 @@ def main() -> int:
     print(f"[ok] 対象 東証グロース {len(codes)} 銘柄 / 期間 {frm}〜{to}")
 
     stats = {b: {w: {"n": 0, "reach": 0, "exp": 0.0} for w in FWD_WINDOWS} for b in BUCKETS}
+    stats_open = {b: {w: {"n": 0, "reach": 0, "exp": 0.0} for w in FWD_WINDOWS} for b in BUCKETS}   # 参考の表
 
     for idx, code in enumerate(codes, 1):
         try:
@@ -200,6 +222,7 @@ def main() -> int:
             continue
         dates = [r.get("Date", "") for r in rows]
         adjc = [fnum(r.get("AdjC")) for r in rows]
+        adjo = [fnum(r.get("AdjO")) for r in rows]          # 参考の表だけで使う
         ul = [str(r.get("UL")) for r in rows]
         ma5 = [sma_at(adjc, i, 5) for i in range(len(adjc))]
         ma25 = [sma_at(adjc, i, 25) for i in range(len(adjc))]
@@ -222,6 +245,7 @@ def main() -> int:
                         stats["base"][w]["n"] += 1
                         stats["base"][w]["reach"] += 1 if res[0] else 0
                         stats["base"][w]["exp"] += res[1]
+            add_open(stats_open, ["base"], adjo, adjc, i)
             if ul[i] != "1":
                 continue
             # シグナル日までに開示済みの FY のみ（先読み防止）
@@ -229,6 +253,7 @@ def main() -> int:
             po, fund_ok, notaboo_ok = eval_filters(asof, adjc, ma_arrays, i)
             fired = {"A": True, "A_po": po, "A_notaboo": notaboo_ok,
                      "A_fund": fund_ok, "A_full": (po and fund_ok and notaboo_ok)}
+            add_open(stats_open, [b for b, ok in fired.items() if ok], adjo, adjc, i)
             for w in FWD_WINDOWS:
                 if i + w >= len(rows):
                     continue
@@ -257,6 +282,9 @@ def main() -> int:
         result["buckets"][b] = {"label": BUCKET_LABEL[b],
                                 "w": {w: {"n": stats[b][w]["n"], "reach20_pct": rate(stats[b][w]),
                                           "expectancy_pct": expv(stats[b][w])} for w in FWD_WINDOWS}}
+    result["buckets_open"] = {b: {"label": BUCKET_LABEL[b],
+                                  "w": {w: {"n": stats_open[b][w]["n"], "reach20_pct": rate(stats_open[b][w]),
+                                            "expectancy_pct": expv(stats_open[b][w])} for w in FWD_WINDOWS}} for b in BUCKETS}
 
     os.makedirs("docs/data", exist_ok=True)
     with open("docs/data/backtest.json", "w", encoding="utf-8") as f:
@@ -272,6 +300,7 @@ def render_page(src: str = "docs/data/backtest.json", dst: str = "docs/backtest.
     """検証の結果（src の JSON）から HTML を作る。計算はしない・API は呼ばない。"""
     result = backtest_page.load(src)
     buckets = result["buckets"]
+    ref = result.get("buckets_open")             # 参考の表。2026-12-26 より前に作った JSON には無い（ベースの期待値も測っていない＝出さない）
     wins = list(buckets["base"]["w"])            # JSON のキーは文字列（"5"・"10"・"20"）
 
     pct = backtest_page.pct
@@ -279,7 +308,17 @@ def render_page(src: str = "docs/data/backtest.json", dst: str = "docs/backtest.
     def cell(d):
         return f'{pct(d["reach20_pct"])}<br><span class="sub">{pct(d["expectancy_pct"])} / n={d["n"]:,}</span>'
 
+    def table(rows):
+        return backtest_page.table(
+            ["条件"] + [f"{w}日<br>到達/期待値" for w in wins],
+            [[b["label"]] + [cell(b["w"][w]) for w in wins] for b in rows.values()])
+
     base, sh = buckets["base"]["w"]["20"], buckets["A"]["w"]["20"]
+    nums = [(pct(base["reach20_pct"]), f'{buckets["base"]["label"]} 20日 +20%到達率'),
+            (pct(sh["reach20_pct"]), f'{buckets["A"]["label"]} 20日 +20%到達率'),
+            (backtest_page.signed_pct(sh["expectancy_pct"]), f'{buckets["A"]["label"]} 20日 期待値')]
+    if ref:
+        nums.insert(2, (backtest_page.signed_pct(base["expectancy_pct"]), f'{buckets["base"]["label"]} 20日 期待値'))
     cards = [
         backtest_page.head_card(
             "S高シグナル × フィルタ別　+20%到達 的中率", result["generated_at"],
@@ -287,18 +326,17 @@ def render_page(src: str = "docs/data/backtest.json", dst: str = "docs/backtest.
             "目標+20% / 損切り-8% ／ 各セル＝[+20%到達率] ／ [期待値 / 母数n]",
             extra="東証グロースだけ（スタンダードは入っていない）"),
         # 判定の文は元のページに無いので足さない（数字だけ）
-        '<div class="card"><h2>主の数字</h2>' + backtest_page.tiles([
-            (pct(base["reach20_pct"]), f'{buckets["base"]["label"]} 20日 +20%到達率'),
-            (pct(sh["reach20_pct"]), f'{buckets["A"]["label"]} 20日 +20%到達率'),
-            (backtest_page.signed_pct(sh["expectancy_pct"]), f'{buckets["A"]["label"]} 20日 期待値')]) + "</div>",
-        '<div class="card">' + backtest_page.table(
-            ["条件"] + [f"{w}日<br>到達/期待値" for w in wins],
-            [[b["label"]] + [cell(b["w"][w]) for w in wins] for b in buckets.values()]) + "</div>",
+        '<div class="card"><h2>主の数字</h2>' + backtest_page.tiles(nums) + "</div>",
+        '<div class="card">' + table(buckets) + "</div>",
         """<div class="card nt"><p><b>読み方</b>：到達率がベースを大きく上回り、フィルタを重ねるほど上がれば、その条件にエッジがある。期待値（-8%損切り込み1トレード平均）がプラスなら逆指値運用で優位。母数nが小さいフィルタは統計的にブレる点に注意。<br>
 フィルタはシグナル日までに開示済みの決算のみで判定（先読み防止）。</p>
 <p><b>限界</b>：上場廃止除外の生存バイアス／日足終値近似／スリッページ・流動性・寄り価格未考慮／グロースのみ・直近約2年。</p>
 <p>本結果は機械的検証であり投資助言ではない。最終判断は自己責任。</p></div>""",
     ]
+    if ref:                                      # 今の表の下・読み方の上に、別の表として出す
+        cards.insert(3, '<div class="card"><h2>参考: 翌営業日の始値で買った場合</h2>\n'
+                     '<p class="sub" style="margin:0 0 8px">S高に張り付いた日は終値で買えないことが多いので、買える値段で数え直したもの</p>\n'
+                     + table(ref) + "</div>")
     backtest_page.write(dst, "S高×フィルタ別 +20%到達 バックテスト", "./backtest.html", cards)
 
 

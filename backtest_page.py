@@ -84,7 +84,7 @@ def signed_pct(v) -> str:
 
 
 def tiles(items: List[Tuple[str, str]]) -> str:
-    """数字のタイル（2枚か3枚）。items は (数字, 説明)。"""
+    """数字のタイル（2〜4枚。4枚は狭い画面で 2×2）。items は (数字, 説明)。"""
     return (f'<div class="k k{len(items)} big">'
             + "".join(f"<div><b>{v}</b><span>{label}</span></div>" for v, label in items) + "</div>")
 
