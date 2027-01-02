@@ -51,8 +51,17 @@ DOCS_DIR = os.path.join(HERE, "docs")
 NA = "—"                 # 算出不能・取得不可（U+2014）。手入力待ちの「未」とは区別する
 MATERIAL_UNSET = "未"    # 材料分類の未入力
 
-# 材料分類（手入力の選択肢。表示順もこの順）
-MATERIAL_CLASSES = ["上方修正", "大型契約・提携", "テーマ連想", "仕手・材料不明"]
+# 材料分類（手入力の選択肢）→ バッジの CSS クラス（色は _STYLE）。表示順もこの順。index と flat の両方がここを見る。
+# 表示だけに使う（抽出・並び・既定のフィルタには使わない）。ここに無い文字列は「仕手・材料不明」と同じ灰色（matBd の m-unk）
+MATERIAL_CSS = {
+    "上方修正": "m-up",
+    "好決算": "m-earn",
+    "大型契約・提携": "m-deal",
+    "承認・治験": "m-appr",
+    "テーマ連想": "m-theme",
+    "仕手・材料不明": "m-unk",
+}
+MATERIAL_CLASSES = list(MATERIAL_CSS)
 
 # S高種別。UL=1 は「上限に触れた」フラグなので、引け張り付きとは限らない
 SH_STICK = "張り付き"     # S高日の終値 = 当日高値
@@ -1422,6 +1431,7 @@ table.t tbody tr.tb .nm b,table.t tbody tr.tb .big{color:var(--ink2)}
 .k-stick{background:#e8ebfb;color:#3d4aa8}
 .k-touch{background:#f1f1f6;color:#6b6f8c;border:1px dashed #b9bcd6}
 .m-up{background:#e3f0ff;color:#1c5fb8}.m-deal{background:#e2f5f1;color:#0f7a68}.m-theme{background:#f1eafd;color:#6a3fc0}
+.m-earn{background:#f7efc9;color:#664a08}.m-appr{background:#fbe4f0;color:#8a1c5f}
 .m-unk{background:#eeeef2;color:#5c6080}.m-none{background:transparent;color:var(--ink3);border:1px dashed var(--ink3)}
 .w-earn{background:#fde8e4;color:#b8321f}.w-tb{background:#fff1ee;color:#b8321f;border:1px solid #f3c6bd}
 .up{color:var(--up)}.dn{color:var(--dn)}.na{color:var(--ink3)}
@@ -2461,7 +2471,6 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
     left = re.findall(r"@@[A-Z_]+@@", head)
     if left:
         raise ValueError(f"テンプレの置き換え漏れ: {sorted(set(left))}")
-    mat_class = dict(zip(MATERIAL_CLASSES, ["m-up", "m-deal", "m-theme", "m-unk"]))
     consts = (
         f"const DATA = {data_js};\n"
         f"const ROWS = {rows_js};\n"
@@ -2475,7 +2484,7 @@ def render(target: str, records: List[Dict[str, Any]], crit: Optional[Dict[str, 
         f"const DECISION_HOLD = {DECISION_HOLD};\n"
         f"const DECISION_ERROR = {dec_err_js};\n"
         f"const CHART_KEYS = {_json_script(CHART_KEYS)};\n"
-        f"const MAT_CLASS = {_json_script(mat_class)};\n"
+        f"const MAT_CLASS = {_json_script(MATERIAL_CSS)};\n"
         f"const SH_WINDOW = {int(crit.get('sh_window', 20))};\n"
         f"const EARN_DAYS = {earn_days};\n"
         f"const LIQ_OKU = {LIQ_OKU_DEFAULT:g};\n"
@@ -2825,7 +2834,6 @@ def render_flat(target: str, res: Dict[str, Any], crit: Optional[Dict[str, Any]]
     earn_days = int(crit.get("earnings_skip_bdays", DEFAULT_CRITERIA["earnings_skip_bdays"]))
     meta = {"counts": res["counts"], "from": res["from"], "to": res["to"],
             "unjudged": {"sh": len(unj[flat_monitor.KIND_SH]), "up": len(unj[flat_monitor.KIND_UP])}}
-    mat_class = dict(zip(MATERIAL_CLASSES, ["m-up", "m-deal", "m-theme", "m-unk"]))
     consts = (
         f"const DATA = {_json_script(res['charts'], compact=True)};\n"
         f"const ROWS = {_json_script(rows)};\n"
@@ -2834,7 +2842,7 @@ def render_flat(target: str, res: Dict[str, Any], crit: Optional[Dict[str, Any]]
         f"const MATERIAL_UNSET = {_json_script(MATERIAL_UNSET)};\n"
         f"const NA = {_json_script(NA)};\n"
         f"const CHART_KEYS = {_json_script(CHART_KEYS)};\n"
-        f"const MAT_CLASS = {_json_script(mat_class)};\n"
+        f"const MAT_CLASS = {_json_script(MATERIAL_CSS)};\n"
         f"const EARN_DAYS = {earn_days};\n"
         f"const SPARK_BEFORE = {flat_monitor.SPARK_BEFORE};\n"
         f"const WINDOW_DAYS = {int(res['days'])};\n"
