@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-09-12T21:39:11+09:00",
-  "period": "2024-08-13〜2026-09-12",
+  "generated_at": "2027-01-02T15:47:59+09:00",
+  "period": "2024-12-03〜2027-01-02",
   "markets": [
     "グロース",
     "スタンダード"
   ],
-  "codes": 2158,
-  "fetched": 2156,
+  "codes": 2152,
+  "fetched": 2140,
   "params": {
     "sh_window": 20,
     "hold": 5,
@@ -21,76 +21,76 @@
   },
   "buckets": {
     "bench_all": {
-      "n": 1014604,
-      "tp_rate": 21.2,
-      "sl_rate": 10.0,
-      "avg_pnl": -0.13,
-      "win_rate": 48.1
+      "n": 1000060,
+      "tp_rate": 21.5,
+      "sl_rate": 10.8,
+      "avg_pnl": -0.16,
+      "win_rate": 48.2
     },
     "post_sh_all": {
-      "n": 53164,
-      "tp_rate": 39.8,
-      "sl_rate": 27.4,
-      "avg_pnl": -0.5,
-      "win_rate": 50.0
+      "n": 51302,
+      "tp_rate": 40.9,
+      "sl_rate": 28.4,
+      "avg_pnl": -0.49,
+      "win_rate": 50.6
     },
     "signal_all": {
-      "n": 10854,
-      "tp_rate": 35.7,
-      "sl_rate": 20.6,
-      "avg_pnl": -0.28,
-      "win_rate": 50.3
+      "n": 10086,
+      "tp_rate": 36.7,
+      "sl_rate": 21.6,
+      "avg_pnl": -0.27,
+      "win_rate": 50.8
     },
     "signal_first": {
-      "n": 1601,
-      "tp_rate": 42.8,
-      "sl_rate": 30.2,
-      "avg_pnl": -0.59,
-      "win_rate": 50.3
+      "n": 1506,
+      "tp_rate": 44.1,
+      "sl_rate": 30.5,
+      "avg_pnl": -0.54,
+      "win_rate": 51.3
     }
   },
   "grid": {
     "主条件 DD-20〜-10 / 枯れ≤30%": {
-      "n": 10854,
-      "tp_rate": 35.7,
-      "sl_rate": 20.6,
-      "avg_pnl": -0.28,
-      "win_rate": 50.3
+      "n": 10086,
+      "tp_rate": 36.7,
+      "sl_rate": 21.6,
+      "avg_pnl": -0.27,
+      "win_rate": 50.8
     },
     "枯れ≤50%": {
-      "n": 12485,
-      "tp_rate": 37.2,
-      "sl_rate": 22.2,
-      "avg_pnl": -0.3,
-      "win_rate": 50.5
+      "n": 11681,
+      "tp_rate": 38.2,
+      "sl_rate": 23.2,
+      "avg_pnl": -0.29,
+      "win_rate": 51.1
     },
     "枯れ条件なし": {
-      "n": 16797,
-      "tp_rate": 38.8,
-      "sl_rate": 26.0,
-      "avg_pnl": -0.47,
-      "win_rate": 50.0
+      "n": 15989,
+      "tp_rate": 39.8,
+      "sl_rate": 27.2,
+      "avg_pnl": -0.46,
+      "win_rate": 50.6
     },
     "DD-30〜-10 / 枯れ≤30%": {
-      "n": 19329,
-      "tp_rate": 37.3,
-      "sl_rate": 21.9,
-      "avg_pnl": -0.3,
-      "win_rate": 50.2
+      "n": 17893,
+      "tp_rate": 38.7,
+      "sl_rate": 23.2,
+      "avg_pnl": -0.28,
+      "win_rate": 51.1
     },
     "DD-15〜-5 / 枯れ≤30%": {
-      "n": 9988,
-      "tp_rate": 33.6,
-      "sl_rate": 20.1,
+      "n": 9218,
+      "tp_rate": 34.1,
+      "sl_rate": 20.6,
       "avg_pnl": -0.35,
-      "win_rate": 49.6
+      "win_rate": 49.9
     },
     "DD-25〜-15 / 枯れ≤30%": {
-      "n": 10057,
-      "tp_rate": 37.7,
-      "sl_rate": 22.4,
-      "avg_pnl": -0.31,
-      "win_rate": 50.0
+      "n": 9340,
+      "tp_rate": 39.4,
+      "sl_rate": 23.9,
+      "avg_pnl": -0.28,
+      "win_rate": 51.0
     }
   }
 }
