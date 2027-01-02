@@ -77,6 +77,9 @@ class FakeJQ:
 
 
 def build_records(manual_dir=None, sectors=None, ecal=None, chg_all=None):
+    # 手入力は既定で「無し」。下の 338A は実在の銘柄なので、何も渡さないと本物の manual/338A.yaml を
+    # 読んでしまう（2027-01-02 に YAML が入って、手入力が空の前提のテストが落ちた）
+    manual_dir = manual_dir or os.path.join(tempfile.gettempdir(), "no_such_dir_xyz")
     # コードは実データと同じ5桁（表示は disp_code で4桁になる）。
     # 13010→"1301" / 338A0→"338A" / 99970→"9997"
     bars = {"13010": synth_bars("13010", sh_offset=8),     # 押し目進行中
