@@ -59,6 +59,7 @@ S高検証（`backtest.html`）・平行線検証（`backtest_flat.html`）・ka
 ## 手入力
 `manual/{4桁コード}.yaml`（`manual/_template.yaml` をコピーして使う）。
 材料・材料分類・継続性・決算日・浮動株数。**未入力でも画面は壊れない**（「未」「—」で出る）。
+材料分類は6つ: 上方修正／好決算／大型契約・提携／承認・治験／テーマ連想／仕手・材料不明。表示だけに使い、抽出・並び・既定の絞り込みには使わない。
 
 ## 閾値の調整
 `criteria.yaml` を編集。`sh_window`（S高を探す営業日数）、`earnings_skip_bdays`、
