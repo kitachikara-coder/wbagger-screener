@@ -455,6 +455,78 @@ def test_manual_material_class_and_earnings():
     assert by["9997"]["earn_date"] is None and by["9997"]["earn_bdays"] is None
 
 
+# ----------------------------------------------------------------------
+# 材料分類は6つ（2027-01-02 に「好決算」「承認・治験」を追加。表示だけ）
+# ----------------------------------------------------------------------
+def mat_class_const(html):
+    """ページに埋め込んだ 分類→CSS クラス の対応（const MAT_CLASS）。"""
+    i = html.index("const MAT_CLASS = ") + len("const MAT_CLASS = ")
+    return json.loads(html[i:html.index(";\n", i)])
+
+
+def _contrast(a, b):
+    def lum(h):
+        v = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        v = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_material_classes_are_six_and_each_has_its_color():
+    assert sc.MATERIAL_CLASSES == ["上方修正", "好決算", "大型契約・提携", "承認・治験", "テーマ連想", "仕手・材料不明"]
+    css = [sc.MATERIAL_CSS[c] for c in sc.MATERIAL_CLASSES]
+    assert len(sc.MATERIAL_CSS) == 6 and len(set(css)) == 6, "対応は6つとも別のクラス"
+    # 元からの4つは、名前・色・並び（相対順）とも変えない
+    old = {"上方修正": ("m-up", "#e3f0ff", "#1c5fb8"), "大型契約・提携": ("m-deal", "#e2f5f1", "#0f7a68"),
+           "テーマ連想": ("m-theme", "#f1eafd", "#6a3fc0"), "仕手・材料不明": ("m-unk", "#eeeef2", "#5c6080")}
+    assert [c for c in sc.MATERIAL_CLASSES if c in old] == list(old)
+    # 6つとも色の定義が1つずつある（クラス名だけ足して色を忘れると、地の色の無いバッジになる）
+    rules = {k: re.findall(r"\." + k + r"\{background:(#[0-9a-f]{6});color:(#[0-9a-f]{6})\}", sc._STYLE) for k in css}
+    assert all(len(v) == 1 for v in rules.values()), rules
+    for name, (k, bg, fg) in old.items():
+        assert sc.MATERIAL_CSS[name] == k and rules[k] == [(bg, fg)], name
+    assert len({v[0][0] for v in rules.values()}) == 6 and len({v[0][1] for v in rules.values()}) == 6, "色の組が重ならない"
+    for name in ("好決算", "承認・治験"):
+        bg, fg = rules[sc.MATERIAL_CSS[name]][0]
+        assert _contrast(fg, bg) >= 4.5 and _contrast(fg, "#ffffff") >= 4.5, name
+
+
+def test_material_class_badges_and_unknown_string_stays_gray():
+    """6つとも対応がページに入る（zip で後ろが落ちない）。一覧に無い文字列は、その文字のまま灰色（m-unk）で出る。"""
+    d = tempfile.mkdtemp()
+    try:
+        for code, cls in (("1301", "好決算"), ("338A", "承認・治験"), ("9997", "増資")):
+            with open(os.path.join(d, code + ".yaml"), "w", encoding="utf-8") as f:
+                f.write('material_class: "%s"\n' % cls)
+        recs, _ = build_records(manual_dir=d)
+    finally:
+        shutil.rmtree(d)
+    html, latest = render_to_tmp(recs)
+    m = mat_class_const(html)
+    assert m == sc.MATERIAL_CSS and list(m) == sc.MATERIAL_CLASSES
+    got = {r["c"]: r["mcl"] for r in parse_rows(html)}
+    assert (got["1301"], got["338A"], got["9997"]) == ("好決算", "承認・治験", "増資")
+    assert {r["code"]: r["material_class"] for r in latest["candidates"]}["1301"] == "好決算"
+    assert "増資" not in m and "'<span class=\"bd ' + (MAT_CLASS[m] || 'm-unk') + '\">' + esc(m)" in html
+    # 分類は表示だけ: 手入力の有無で、候補・並び・ほかの値は変わらない
+    bare, _ = build_records()
+    a, b = parse_rows(render_to_tmp(bare)[0]), parse_rows(html)
+    strip = lambda rows: [{k: v for k, v in r.items() if k != "mcl"} for r in rows]    # noqa: E731
+    assert strip(a) == strip(b)
+
+
+def test_repo_manual_material_class_is_known():
+    """manual/ の手入力の分類は、6つのどれか（か空欄）。表記ゆれは灰色になって気づきにくいので、ここで見つける。"""
+    n = 0
+    for fn in sorted(os.listdir(sc.MANUAL_DIR)):
+        if fn.endswith(".yaml") and not fn.startswith("_"):
+            cls = sc.load_manual(fn[:-5]).get("material_class")
+            assert cls in sc.MATERIAL_CLASSES + ["", None], f"{fn}: {cls}"
+            n += 1
+    assert n > 0
+
+
 def test_earnings_calendar_is_fallback_only():
     recs, _ = build_records(ecal={"13010": "2026-09-14", "99970": "2026-09-15"})
     by = {r["code"]: r for r in recs}

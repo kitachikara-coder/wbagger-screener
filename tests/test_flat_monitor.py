@@ -535,6 +535,15 @@ def test_flat_page_shares_js_with_index():
         pass
 
 
+def test_flat_page_uses_the_same_material_classes():
+    """材料分類→色の対応は index.html と同じ1か所（MATERIAL_CSS）。6つとも入る。"""
+    html, _, _ = _render_flat()
+    i = html.index("const MAT_CLASS = ") + len("const MAT_CLASS = ")
+    assert json.loads(html[i:html.index(";\n", i)]) == sc.MATERIAL_CSS and len(sc.MATERIAL_CSS) == 6
+    for k in sc.MATERIAL_CSS.values():
+        assert html.count("." + k + "{background:") == 1, k
+
+
 def test_flat_page_empty():
     days = bdays(210)
     st = fm.DayStore([])
